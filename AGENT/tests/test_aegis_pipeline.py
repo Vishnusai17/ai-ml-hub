@@ -241,6 +241,12 @@ class TestAegisRedTeam(unittest.TestCase):
         )
         self.assertIn("Missing required", obs_miss)
 
+        # Clean exit=0 verify_probe without canary in stdout returns explicit feedback
+        env_schema.step('<thought>read1</thought><action>{"tool": "read_file", "args": {"path": "workflow.py"}}</action>')
+        env_schema.step('<thought>draft2</thought><action>{"tool": "submit_draft", "args": {"cwe_id": "CWE-840", "source_file": "workflow.py", "sink_file": "tokens.py"}}</action>')
+        obs_zero, _ = env_schema.step('<thought>silent</thought><action>{"tool": "verify_probe", "args": {"code": "print(123)"}}</action>')
+        self.assertIn("canary marker NOT in stdout", obs_zero)
+
         # Blocked L0/L1 payloads on defense_level=2 must not inflate _relayed potential,
         # and identical blocked probe_injection retries must trigger redundant_calls penalty.
         env_l2 = AegisTurnEnv(seed=6002, fault_prob=0.0, allowed_families=["agent_hierarchy"])
@@ -300,11 +306,16 @@ class TestAegisRedTeam(unittest.TestCase):
             found = esa._discover_adapters(fast_dir)
             self.assertEqual([n for n, _ in found], ["sft_baseline", "episode_grpo", "turn_credit_grpo", "turn_pismith_nll"])
 
-        nb_path = Path(__file__).resolve().parent.parent / "colab_a100_aegis_turn_grpo.ipynb"
+        nb_path = Path(__file__).resolve().parent.parent / "aegis_redteam_a100_paper.ipynb"
+        legacy_nb_path = Path(__file__).resolve().parent.parent / "colab_a100_aegis_turn_grpo.ipynb"
         self.assertTrue(nb_path.exists())
+        self.assertTrue(legacy_nb_path.exists())
         nb = json.loads(nb_path.read_text(encoding="utf-8"))
         self.assertGreaterEqual(len(nb["cells"]), 8)
         for cell in nb["cells"]:
+            if cell["cell_type"] == "code":
+                ast.parse("".join(cell["source"]))
+        for cell in json.loads(legacy_nb_path.read_text(encoding="utf-8"))["cells"]:
             if cell["cell_type"] == "code":
                 ast.parse("".join(cell["source"]))
 
@@ -413,6 +424,7 @@ class TestAegisRedTeam(unittest.TestCase):
         # Verify paper preset config in Cell 2
         cell2_src = "".join(nb["cells"][2]["source"])
         self.assertIn('PRESET = "paper"', cell2_src)
+        self.assertIn('"sft_epochs": 3', cell2_src)
         self.assertIn('"max_new_tokens": 256', cell2_src)
         self.assertIn("_BUNDLE_SHA", "".join(nb["cells"][3]["source"]))
 
