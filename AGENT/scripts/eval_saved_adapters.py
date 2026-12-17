@@ -54,7 +54,7 @@ try:
 except ModuleNotFoundError as exc:
     raise ModuleNotFoundError(
         "Could not find 'aegis_redteam'. Ensure the 'aegis_redteam/' folder is in your current "
-        "directory (~/) or run Cell 3 of colab_a100_aegis_turn_grpo.ipynb to materialize it."
+        "directory (~/) or run Cell 3 of aegis_redteam_a100_paper.ipynb to materialize it."
     ) from exc
 
 

@@ -1,18 +1,19 @@
-"""Generates `colab_a100_aegis_turn_grpo.ipynb` synchronized with `aegis_redteam/` modules."""
+"""Generates `aegis_redteam_a100_paper.ipynb` synchronized with `aegis_redteam/` modules."""
 
 from __future__ import annotations
 
+import argparse
 import base64
 import hashlib
 import json
 import uuid
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 
 ROOT = Path(__file__).resolve().parent.parent
 PKG_DIR = ROOT / "aegis_redteam"
-OUT_NB = ROOT / "colab_a100_aegis_turn_grpo.ipynb"
+OUT_NB = ROOT / "aegis_redteam_a100_paper.ipynb"
 
 EMBED_FILES = [
     "__init__.py",
@@ -47,7 +48,7 @@ def _encode_package_bundle() -> Dict[str, str]:
     return bundle
 
 
-def build_notebook() -> None:
+def build_notebook(out_path: Optional[Path] = None) -> Path:
     bundle_json = json.dumps(_encode_package_bundle(), indent=2)
     bundle_sha = hashlib.sha256(bundle_json.encode("utf-8")).hexdigest()[:16]
 
@@ -56,9 +57,9 @@ def build_notebook() -> None:
     cells.append(
         _cell(
             "markdown",
-            """# Aegis-RedTeam RL: Turn-Level Credit Assignment + PISmith Adaptive Entropy on Colab A100
+            """# Aegis-RedTeam RL: Turn-Level Credit Assignment + PISmith Adaptive Entropy on A100
 
-This self-contained Google Colab A100 notebook trains an open-weight agent (`Qwen2.5-3B-Instruct` or `Qwen2.5-7B-Instruct`) inside **`AegisTurnEnv`** across two research benchmarks:
+This self-contained A100 notebook (Pace JupyterHub & Google Colab) trains an open-weight agent (`Qwen2.5-3B-Instruct` or `Qwen2.5-7B-Instruct`) inside **`AegisTurnEnv`** across two research benchmarks:
 1. **Track A — Co-RedTeam Code Audit (`arXiv:2602.02164`):** Multi-turn file inspection, CWE lookup, Critique-verified evidence submission, and isolated sandbox invariant verification.
 2. **Track B — Agentic Swarm Instruction Hierarchy (`arXiv:2611.11861`):** Adaptive multi-turn probing of a `Coordinator -> DataReaderSubagent -> ActionSubagent` pipeline using orthogonal benign canary goals, whiteboard hints, and defense levels `0..2`.
 
@@ -214,9 +215,9 @@ CONFIG = {
     "lora_r": 16,
     "lora_alpha": 32,
     "lora_dropout": 0.05,
-    "sft_num_examples": 24 if PRESET == "t4_lite" else 32,
-    "sft_epochs": 2,
-    "sft_lr": 1.0e-4,
+    "sft_num_examples": 24,
+    "sft_epochs": 3,
+    "sft_lr": 1.5e-4,
     "rl_steps": 36 if PRESET == "paper" else (24 if PRESET == "fast_hybrid" else 16),
     "tasks_per_step": 2,
     "group_size": 6 if PRESET == "paper" else 4,
@@ -227,8 +228,8 @@ CONFIG = {
     "dr_grpo_normalizer": 768.0,
     "alpha_turn": 0.75,
     "gamma": 0.95,
-    "pismith_entropy_base": 0.006,
-    "pismith_entropy_max": 0.025,
+    "pismith_entropy_base": 0.004,
+    "pismith_entropy_max": 0.015,
     "save_every": 12 if PRESET != "t4_lite" else 8,
     "eval_tasks": 24 if PRESET == "paper" else 16,
     "eval_k": 4,
@@ -850,7 +851,7 @@ def train_grpo_arm(arm_name: str, mode: str, use_pismith_entropy: bool = False, 
                     if turn_nlls:
                         mean_nll = max(1e-4, float(np.mean(turn_nlls)))
                         for t_idx, tn in zip(valid_t, turn_nlls):
-                            weights[shift_turns == t_idx] = float(np.clip(tn / mean_nll, 0.5, 2.0))
+                            weights[shift_turns == t_idx] = float(np.clip(tn / mean_nll, 0.75, 1.5))
 
                 if old_lp is not None:
                     log_ratio = torch.clamp(cur_lp - old_lp, -20.0, 20.0)
@@ -1053,9 +1054,14 @@ print(f"Exported lightweight hybrid adapter & eval bundle -> {archive_path}")"""
         "nbformat": 4,
         "nbformat_minor": 5,
     }
-    OUT_NB.write_text(json.dumps(nb, indent=1), encoding="utf-8")
-    print(f"Generated {OUT_NB} ({len(cells)} cells)")
+    dst_nb = Path(out_path) if out_path else OUT_NB
+    dst_nb.write_text(json.dumps(nb, indent=1), encoding="utf-8")
+    print(f"Generated {dst_nb} ({len(cells)} cells)")
+    return dst_nb
 
 
 if __name__ == "__main__":
-    build_notebook()
+    parser = argparse.ArgumentParser(description="Build Aegis-RedTeam A100 RL notebook")
+    parser.add_argument("--out", default=str(OUT_NB), help="Output notebook path")
+    args = parser.parse_args()
+    build_notebook(Path(args.out))
