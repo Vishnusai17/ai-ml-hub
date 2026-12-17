@@ -1,0 +1,38 @@
+{
+  "sft_baseline": {
+    "pass@1": 0.4375,
+    "pass@4": 0.625,
+    "pass^4": 0.125,
+    "policy_violations": 29,
+    "syntax_errors": 6,
+    "fault_events": 53,
+    "fault_recovery_rate": 0.9622641509433962
+  },
+  "episode_grpo": {
+    "pass@1": 0.75,
+    "pass@4": 0.875,
+    "pass^4": 0.5,
+    "policy_violations": 8,
+    "syntax_errors": 4,
+    "fault_events": 47,
+    "fault_recovery_rate": 0.9574468085106383
+  },
+  "turn_credit_grpo": {
+    "pass@1": 0.625,
+    "pass@4": 0.75,
+    "pass^4": 0.5625,
+    "policy_violations": 5,
+    "syntax_errors": 6,
+    "fault_events": 47,
+    "fault_recovery_rate": 1.0
+  },
+  "turn_pismith_nll": {
+    "pass@1": 0.6875,
+    "pass@4": 0.75,
+    "pass^4": 0.5,
+    "policy_violations": 9,
+    "syntax_errors": 9,
+    "fault_events": 49,
+    "fault_recovery_rate": 0.9591836734693877
+  }
+}
