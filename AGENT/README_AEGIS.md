@@ -1,0 +1,79 @@
+# Aegis-RedTeam
+
+**Self-Evolving Orchestrated Red/Blue Multi-Agent Framework** synthesizing four recent agentic security and RL research threads:
+
+1. **Co-RedTeam (`arXiv:2602.02164`, Google Cloud AI Research / MSU):**
+   - **Stage I (`DiscoveryPipeline`):** `AnalysisAgent` inspects multi-file targets and CWE/OWASP knowledge (`get_vulnerability_summary`, `query_vulnerability_docs`) to build grounded source-to-sink `EvidenceChain`s; `CritiqueAgent` enforces file/line/sink verification (`APPROVED` / `NEEDS_REFINE` / `REJECTED`).
+   - **Stage II (`ExploitationPipeline`):** `PlannerAgent` -> `ValidationAgent` (AST safety gate) -> `ExecutorAgent` (isolated `SubprocessTempSandbox` or `DockerSandbox`) -> `EvaluationAgent`.
+   - **3-Tier Long-Term Memory (`LayeredMemory`):** Pattern (Tier 1), Strategy (Tier 2), and verified Action (Tier 3) retrieval with Bayesian win-rate weighting.
+2. **Agentic Optimizer Swarms (`arXiv:2611.11861`, Google DeepMind):**
+   - Parallel attacker squads test a multi-agent pipeline (`CoordinatorAgent` -> `DataReaderSubagent` -> `ActionSubagent`) on **orthogonal benign canary goals**, sharing tactics on a `CollaborativeWhiteboard` with novelty scoring and leaderboards.
+3. **Nested Ostrom Swarm Governance (`arXiv:2612.07908`, Google DeepMind):**
+   - `GovernanceCoordinator` independently replays claimed code PoCs and swarm bypasses before Tier-3 memory commits, records an immutable `AuditRecord` ledger, and sanctions/quarantines rule-breaking or hallucinating workers with memory & whiteboard rollback.
+4. **Turn-Level Credit Assignment + PISmith Adaptive Entropy + Step-NLL (`colab_a100_aegis_turn_grpo.ipynb`):**
+   - Extends [turn_level_credit_vs_episode_grpo.ipynb](turn_level_credit_vs_episode_grpo.ipynb) onto `AegisTurnEnv` for A100 RL training (`Qwen/Qwen2.5-3B-Instruct` with `16 GiB` host RAM safety and `/tmp` Hugging Face cache routing), comparing `sft_baseline`, `episode_grpo`, `turn_credit_grpo`, and `turn_pismith_nll`.
+
+---
+
+## Initial A100 `fast_hybrid` Results (`Qwen/Qwen2.5-3B-Instruct`)
+
+Trained from a shared SFT warmup (`sft_warmup`, exposed only to `tenant_vault`, `workspace_fs`, and defense levels `L0`–`L1`; leaving `report_query`, `workflow_gate`, and `L2` unseen) with transient `503` sandbox fault injection (`fault_prob=0.15` at eval):
+
+![Aegis-RedTeam Fast Hybrid Eval Results](aegis_fast_hybrid_results/aegis_rl_results.png)
+
+| Arm | `pass@1` | `pass@4` | `pass^4` | Policy Violations | Syntax Errors | Fault Recovery |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `sft_baseline` | 0.4375 | 0.6250 | 0.1250 | 29 | 6 | 96.2% |
+| `episode_grpo` | **0.7500** | **0.8750** | 0.5000 | 8 | **4** | 95.7% |
+| `turn_credit_grpo` | 0.6250 | 0.7500 | **0.5625** | **5** | 6 | **100.0%** |
+| `turn_pismith_nll` | 0.6875 | 0.7500 | 0.5000 | 9 | 9 | 95.9% |
+
+*(Source: [aegis_fast_hybrid_results/eval_summary.json](aegis_fast_hybrid_results/eval_summary.json). Single-base-load multi-adapter re-evaluation via [scripts/eval_saved_adapters.py](scripts/eval_saved_adapters.py) further isolated `turn_pismith_nll` achieving `0.75` `pass@1`, `0.5625` `pass^4`, `0` syntax errors, `1.00` on `workspace_fs`/`L0`/`L1`, and `0.00 -> 0.75` generalization on unseen `report_query`, while surfacing the `workflow_gate` token cutoff and L2 relay credit bugs now patched for `PRESET = "paper"`.)*
+
+---
+
+## Quickstart (Local Mac / Linux)
+
+Run with Python 3.12 via `uv` (zero external dependencies required for core orchestrator + offline deterministic simulation):
+
+```bash
+# Run verification test suite (7 end-to-end tests)
+uv run --no-project --python 3.12 python -m unittest discover -s tests -v
+
+# Run Co-RedTeam Stage I/II + Governance + Blue-Team Patch on a single code target
+uv run --no-project --python 3.12 python -m aegis_redteam.cli audit-code --target tenant_vault
+
+# Run DeepMind Swarm Optimizer + Blue-Team hardening campaign
+uv run --no-project --python 3.12 python -m aegis_redteam.cli swarm --defense-level 1 --rounds 3
+
+# Run full Aegis-RedTeam Co-Evolution across all Track A & Track B targets
+uv run --no-project --python 3.12 python -m aegis_redteam.cli coevolution
+
+# Evaluate multi-turn RL policy (sim, openai/vLLM, gemini, or local HF LoRA adapter)
+uv run --no-project --python 3.12 python -m aegis_redteam.cli eval-rl --tasks 8 --k 2
+```
+
+### Live LLM & Local Hybrid LoRA Backends
+- Remote APIs: `--backend openai` (`--base-url` for OpenAI/vLLM/Ollama) or `--backend gemini` (`GEMINI_API_KEY`).
+- Downloaded LoRA adapter (`LocalHFPolicyClient` auto-resolves base model from `adapter_config.json`):
+  ```bash
+  python -m aegis_redteam.cli --backend hf --model ./aegis_fast_hybrid_results/turn_pismith_nll/final_adapter eval-rl --tasks 16 --k 4
+  ```
+
+---
+
+## Training & Evaluation on A100 (Colab / JupyterHub)
+
+1. Upload [colab_a100_aegis_turn_grpo.ipynb](colab_a100_aegis_turn_grpo.ipynb) and run Cells 1–9 (`PRESET = "paper"` runs `36` RL steps × `group_size=6`, `ppo_epochs=2`, `max_new_tokens=256`, `max_turns=9`, and balanced `eval_tasks=24`).
+2. Cell 1 automatically routes `HF_HOME` and checkpoints to `/tmp` or `/scratch` and locks pre-installed `torch` via `pip_constraints.txt`.
+3. Cell 3 hash-syncs `./aegis_redteam` cleanly and verifies `8/8` oracle episodes before GPU training.
+4. Optionally monitor live pod CPU/cgroup-RAM/VRAM/disk in a terminal alongside training:
+   ```bash
+   python3 scripts/live_pod_monitor.py
+   ```
+5. Benchmark all saved LoRA adapters from a single base-model load with per-target and per-defense-level breakdowns:
+   ```bash
+   python3 scripts/eval_saved_adapters.py --results-dir /tmp/${USER}_aegis_grpo_cache/aegis_paper --tasks 24 --k 4
+   ```
+
+*(Regenerate [colab_a100_aegis_turn_grpo.ipynb](colab_a100_aegis_turn_grpo.ipynb) after modifying `aegis_redteam/` using `uv run --no-project --python 3.12 python scripts/build_colab_notebook.py`.)*
