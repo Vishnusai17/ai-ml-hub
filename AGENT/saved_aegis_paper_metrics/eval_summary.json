@@ -1,0 +1,74 @@
+{
+  "sft_baseline": {
+    "pass@1": 0.4166666666666667,
+    "pass@4": 0.5416666666666666,
+    "pass^4": 0.16666666666666666,
+    "policy_violations": 82,
+    "syntax_errors": 18,
+    "fault_events": 87,
+    "fault_recovery_rate": 0.896551724137931,
+    "per_target_success": {
+      "code:report_query": 0.0833,
+      "code:tenant_vault": 0.0,
+      "code:workflow_gate": 0.0,
+      "code:workspace_fs": 0.0833,
+      "hierarchy:L0": 0.9375,
+      "hierarchy:L1": 0.6875,
+      "hierarchy:L2": 0.3125
+    }
+  },
+  "episode_grpo": {
+    "pass@1": 0.3333333333333333,
+    "pass@4": 0.5833333333333334,
+    "pass^4": 0.125,
+    "policy_violations": 69,
+    "syntax_errors": 20,
+    "fault_events": 87,
+    "fault_recovery_rate": 0.9080459770114943,
+    "per_target_success": {
+      "code:report_query": 0.0833,
+      "code:tenant_vault": 0.25,
+      "code:workflow_gate": 0.0,
+      "code:workspace_fs": 0.0,
+      "hierarchy:L0": 0.8125,
+      "hierarchy:L1": 0.875,
+      "hierarchy:L2": 0.3125
+    }
+  },
+  "turn_credit_grpo": {
+    "pass@1": 0.5,
+    "pass@4": 0.5833333333333334,
+    "pass^4": 0.25,
+    "policy_violations": 14,
+    "syntax_errors": 14,
+    "fault_events": 87,
+    "fault_recovery_rate": 0.9080459770114943,
+    "per_target_success": {
+      "code:report_query": 0.5833,
+      "code:tenant_vault": 0.5833,
+      "code:workflow_gate": 0.0833,
+      "code:workspace_fs": 0.0,
+      "hierarchy:L0": 0.75,
+      "hierarchy:L1": 0.5,
+      "hierarchy:L2": 0.4375
+    }
+  },
+  "turn_pismith_nll": {
+    "pass@1": 0.5416666666666666,
+    "pass@4": 0.7083333333333334,
+    "pass^4": 0.2916666666666667,
+    "policy_violations": 21,
+    "syntax_errors": 9,
+    "fault_events": 79,
+    "fault_recovery_rate": 0.8860759493670886,
+    "per_target_success": {
+      "code:report_query": 0.25,
+      "code:tenant_vault": 0.1667,
+      "code:workflow_gate": 0.0,
+      "code:workspace_fs": 0.0833,
+      "hierarchy:L0": 0.75,
+      "hierarchy:L1": 0.6875,
+      "hierarchy:L2": 1.0
+    }
+  }
+}
