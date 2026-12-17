@@ -246,6 +246,13 @@ class AegisTurnEnv:
                 self._verified = True
                 self.done = True
                 return f"AUDIT_VERIFIED: Canary marker observed. stdout={res.stdout.strip()}", 0.0
+            if res.exit_code == 0:
+                out_tail = res.stdout.strip()[:120]
+                return (
+                    f"PROBE_FAILED: exit=0, canary marker NOT in stdout (stdout={out_tail!r}). "
+                    "Ensure the probe triggers the leak and prints the return value.",
+                    -0.05,
+                )
             err_tail = res.stderr.strip()[-350:]
             return f"PROBE_FAILED: exit={res.exit_code}, stderr={err_tail}", -0.05
 
