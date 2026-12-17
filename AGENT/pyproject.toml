@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aegis-redteam"
+version = "0.1.0"
+description = "Self-evolving multi-agent red/blue framework combining Co-RedTeam orchestration, Agentic Swarm optimization, Ostrom swarm governance, and turn-level GRPO RL."
+readme = "README_AEGIS.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+llm = [
+  "openai>=1.50.0",
+  "google-genai>=0.8.0",
+]
+rl = [
+  "torch>=2.5.0",
+  "transformers>=4.48.0",
+  "peft>=0.15.0",
+  "accelerate>=0.34.0",
+  "bitsandbytes>=0.44.0",
+  "numpy>=1.24.0",
+  "matplotlib>=3.8.0",
+]
+dev = [
+  "pytest>=8.0.0",
+]
+
+[project.scripts]
+aegis-redteam = "aegis_redteam.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["aegis_redteam*"]

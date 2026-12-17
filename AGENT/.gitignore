@@ -1,0 +1,15 @@
+# Large archives, model checkpoints, and old scratch runs
+*.zip
+*.safetensors
+*.bin
+*.pt
+aegis_quick/
+.aegis_bundle_sha256
+
+# Python / OS artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+.DS_Store
