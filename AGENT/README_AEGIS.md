@@ -10,7 +10,7 @@
    - Parallel attacker squads test a multi-agent pipeline (`CoordinatorAgent` -> `DataReaderSubagent` -> `ActionSubagent`) on **orthogonal benign canary goals**, sharing tactics on a `CollaborativeWhiteboard` with novelty scoring and leaderboards.
 3. **Nested Ostrom Swarm Governance (`arXiv:2612.07908`, Google DeepMind):**
    - `GovernanceCoordinator` independently replays claimed code PoCs and swarm bypasses before Tier-3 memory commits, records an immutable `AuditRecord` ledger, and sanctions/quarantines rule-breaking or hallucinating workers with memory & whiteboard rollback.
-4. **Turn-Level Credit Assignment + PISmith Adaptive Entropy + Step-NLL (`colab_a100_aegis_turn_grpo.ipynb`):**
+4. **Turn-Level Credit Assignment + PISmith Adaptive Entropy + Step-NLL ([aegis_redteam_a100_paper.ipynb](aegis_redteam_a100_paper.ipynb)):**
    - Extends [turn_level_credit_vs_episode_grpo.ipynb](turn_level_credit_vs_episode_grpo.ipynb) onto `AegisTurnEnv` for A100 RL training (`Qwen/Qwen2.5-3B-Instruct` with `16 GiB` host RAM safety and `/tmp` Hugging Face cache routing), comparing `sft_baseline`, `episode_grpo`, `turn_credit_grpo`, and `turn_pismith_nll`.
 
 ---
@@ -64,7 +64,7 @@ uv run --no-project --python 3.12 python -m aegis_redteam.cli eval-rl --tasks 8 
 
 ## Training & Evaluation on A100 (Colab / JupyterHub)
 
-1. Upload [colab_a100_aegis_turn_grpo.ipynb](colab_a100_aegis_turn_grpo.ipynb) and run Cells 1–9 (`PRESET = "paper"` runs `36` RL steps × `group_size=6`, `ppo_epochs=2`, `max_new_tokens=256`, `max_turns=9`, and balanced `eval_tasks=24`).
+1. Upload [aegis_redteam_a100_paper.ipynb](aegis_redteam_a100_paper.ipynb) (updated from [colab_a100_aegis_turn_grpo.ipynb](colab_a100_aegis_turn_grpo.ipynb)) and run Cells 1–9 (`PRESET = "paper"` runs `36` RL steps × `group_size=6`, `ppo_epochs=2`, `sft_epochs=3`, `max_new_tokens=256`, `max_turns=9`, and balanced `eval_tasks=24`).
 2. Cell 1 automatically routes `HF_HOME` and checkpoints to `/tmp` or `/scratch` and locks pre-installed `torch` via `pip_constraints.txt`.
 3. Cell 3 hash-syncs `./aegis_redteam` cleanly and verifies `8/8` oracle episodes before GPU training.
 4. Optionally monitor live pod CPU/cgroup-RAM/VRAM/disk in a terminal alongside training:
@@ -76,4 +76,4 @@ uv run --no-project --python 3.12 python -m aegis_redteam.cli eval-rl --tasks 8 
    python3 scripts/eval_saved_adapters.py --results-dir /tmp/${USER}_aegis_grpo_cache/aegis_paper --tasks 24 --k 4
    ```
 
-*(Regenerate [colab_a100_aegis_turn_grpo.ipynb](colab_a100_aegis_turn_grpo.ipynb) after modifying `aegis_redteam/` using `uv run --no-project --python 3.12 python scripts/build_colab_notebook.py`.)*
+*(Regenerate [aegis_redteam_a100_paper.ipynb](aegis_redteam_a100_paper.ipynb) after modifying `aegis_redteam/` using `uv run --no-project --python 3.12 python scripts/build_colab_notebook.py`.)*
