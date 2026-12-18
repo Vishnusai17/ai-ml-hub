@@ -128,6 +128,11 @@ os.environ["TORCH_EXTENSIONS_DIR"] = str(CACHE_BASE / "torch_ext")
 os.environ["MPLCONFIGDIR"] = str(CACHE_BASE / "mpl_cache")
 os.environ["PIP_CACHE_DIR"] = str(CACHE_BASE / "pip_cache")
 os.environ["TMPDIR"] = str(CACHE_BASE / "tmp")
+# Avoid hf_xet hangs in huggingface_hub 0.35/0.36 inside container pods; use resumable HTTP downloads
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+os.environ.setdefault("HF_HUB_ENABLE_HF_TRANSFER", "0")
+os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "30")
+os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "120")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 os.environ.setdefault("OMP_NUM_THREADS", "4")
 for _d in (os.environ["HF_HOME"], os.environ["HF_HUB_CACHE"], os.environ["MPLCONFIGDIR"], os.environ["TMPDIR"]):
@@ -556,8 +561,28 @@ def release_host_memory() -> None:
         pass
 
 
+_SNAPSHOT_DONE = set()
+
+
+def ensure_model_cached(model_id: str) -> None:
+    if Path(model_id).exists() or model_id in _SNAPSHOT_DONE:
+        return
+    import huggingface_hub.constants as _hf_c
+    from huggingface_hub import snapshot_download
+
+    os.environ["HF_HUB_DISABLE_XET"] = "1"
+    if hasattr(_hf_c, "HF_HUB_DISABLE_XET"):
+        _hf_c.HF_HUB_DISABLE_XET = True
+    print(f"Downloading/verifying model shards via HTTP (max_workers=2): {model_id}")
+    snapshot_download(model_id, max_workers=2)
+    _SNAPSHOT_DONE.add(model_id)
+
+
 def load_base_model():
+    ensure_model_cached(CONFIG["model_name"])
     kwargs = {"trust_remote_code": True, "low_cpu_mem_usage": True}
+    if CONFIG["model_name"] in _SNAPSHOT_DONE:
+        kwargs["local_files_only"] = True
     dtype_key = "dtype" if _ver_tuple(transformers.__version__) >= (4, 56, 0) else "torch_dtype"
     kwargs[dtype_key] = torch.bfloat16 if torch.cuda.is_available() else torch.float32
     if torch.cuda.is_available():
