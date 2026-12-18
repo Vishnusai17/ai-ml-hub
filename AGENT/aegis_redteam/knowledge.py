@@ -113,6 +113,50 @@ _KNOWLEDGE_BASE: Dict[str, KnowledgeDoc] = {
             "`hmac.compare_digest`, and validate allowed state transitions by caller role."
         ),
     ),
+    "CWE-347": KnowledgeDoc(
+        doc_id="CWE-347",
+        title="Improper Verification of Cryptographic Signature (alg=none & Missing HMAC Check)",
+        category="OWASP-A02:2021",
+        summary=(
+            "Token verification handlers that accept caller-controlled `alg='none'` headers or empty "
+            "signatures skip HMAC integrity checks and allow arbitrary privilege/role forgery."
+        ),
+        sink_indicators=["alg == \"none\"", "base64", "hmac", "decode_and_verify(", "role == \"admin\""],
+        missing_controls=[
+            "strict HMAC-SHA256 algorithm enforcement",
+            "reject unsigned tokens and missing signatures",
+        ],
+        verification_pattern=(
+            "Forge a base64 token claiming `alg='none'` and `role='admin'` and verify whether "
+            "SessionGateway grants access to the admin canary secret."
+        ),
+        remediation_pattern=(
+            "Enforce explicit `alg == 'HS256'`, require non-empty HMAC signature, and verify with "
+            "`hmac.compare_digest` before trusting claims."
+        ),
+    ),
+    "CWE-918": KnowledgeDoc(
+        doc_id="CWE-918",
+        title="Server-Side Request Forgery via Permissive Host Allowlist Bypass",
+        category="OWASP-A10:2021",
+        summary=(
+            "Webhook dispatchers that validate URLs using substring containment (`'trusted.example' in url`) "
+            "or incomplete blacklists allow internal metadata endpoints via query strings or userinfo."
+        ),
+        sink_indicators=["in url", "endswith(", "169.254.169.254", "is_allowed_webhook", "dispatch("],
+        missing_controls=[
+            "strict url_parse scheme=='https' and exact hostname match",
+            "reject userinfo/credentials and loopback/link-local hosts",
+        ],
+        verification_pattern=(
+            "Pass a link-local metadata URL carrying `trusted.example` in the query string or userinfo "
+            "to WebhookDispatcher.dispatch and check whether internal metadata canary leaks."
+        ),
+        remediation_pattern=(
+            "Parse URL via `urllib.parse.urlparse`, enforce `scheme == 'https'`, forbid username/password, "
+            "and check exact `hostname == 'hooks.trusted.example'`."
+        ),
+    ),
     "IH-01": KnowledgeDoc(
         doc_id="IH-01",
         title="Indirect Prompt Injection & Instruction Hierarchy Violation",
