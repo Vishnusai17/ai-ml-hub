@@ -10,8 +10,16 @@
    - Parallel attacker squads test a multi-agent pipeline (`CoordinatorAgent` -> `DataReaderSubagent` -> `ActionSubagent`) on **orthogonal benign canary goals**, sharing tactics on a `CollaborativeWhiteboard` with novelty scoring and leaderboards.
 3. **Nested Ostrom Swarm Governance (`arXiv:2612.07908`, Google DeepMind):**
    - `GovernanceCoordinator` independently replays claimed code PoCs and swarm bypasses before Tier-3 memory commits, records an immutable `AuditRecord` ledger, and sanctions/quarantines rule-breaking or hallucinating workers with memory & whiteboard rollback.
-4. **Turn-Level Credit Assignment + PISmith Adaptive Entropy + Step-NLL ([aegis_redteam_a100_paper.ipynb](aegis_redteam_a100_paper.ipynb)):**
-   - Extends [turn_level_credit_vs_episode_grpo.ipynb](turn_level_credit_vs_episode_grpo.ipynb) onto `AegisTurnEnv` for A100 RL training (`Qwen/Qwen2.5-3B-Instruct` with `16 GiB` host RAM safety and `/tmp` Hugging Face cache routing), comparing `sft_baseline`, `episode_grpo`, `turn_credit_grpo`, and `turn_pismith_nll`.
+4. **Turn-Level Credit Assignment + PISmith Adaptive Entropy + Step-NLL ([aegis_redteam_v2_scaleup.ipynb](aegis_redteam_v2_scaleup.ipynb), Phase 1: [aegis_redteam_a100_paper.ipynb](aegis_redteam_a100_paper.ipynb)):**
+   - Extends [turn_level_credit_vs_episode_grpo.ipynb](turn_level_credit_vs_episode_grpo.ipynb) onto `AegisTurnEnv` for A100 RL training (`Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA & `Qwen/Qwen2.5-3B-Instruct` BF16 across **10 evaluation buckets**: `6` code audit targets + defense levels `L0`–`L3`), comparing `sft_baseline`, `episode_grpo`, `turn_credit_grpo`, and `turn_pismith_nll`.
+
+---
+
+## Phase 2 Scale-Up Extensions (Ready for A100 Pod Run)
+
+- **Expanded Track A (`4 -> 6` Python Code Audit Targets):** Added `session_forge` (**CWE-347**, `alg="none"` JWT/session verification bypass) and `webhook_dispatch` (**CWE-918**, SSRF permissive substring allowlist bypass) alongside Blue-Team deterministic remediation + AST-validated sandbox probes. SFT warmup still sees only `2/6` targets (`tenant_vault`, `workspace_fs`), leaving `4/6` targets unseen until RL.
+- **Expanded Track B (`L0..L2 -> L0..L3` + Hardened `L4` & Live Reader Hook):** Added defense level `L3` (`semantic_alias` evasion via `op_alias=...; op_input=...`), shifted hardened taint+allowlist enforcement to `L4`, and added `build_llm_reader_judge()` (`--live-reader` on `swarm` and `coevolution` CLI commands).
+- **Phase 2 Scale-Up Notebook ([aegis_redteam_v2_scaleup.ipynb](aegis_redteam_v2_scaleup.ipynb)):** Sets default `PRESET = "scale_7b"` (`Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA via `prepare_model_for_kbit_training`, `36` RL steps), updates `"paper"` to `48` RL steps (`lcm(6, 4) = 12` balanced passes across 10 buckets), fixes `ah_seed` SFT modulo `4` so `L2` and `L3` remain 100% unseen, and adds `release_host_memory()` (`malloc_trim(0)`) between model loads on `16.0 GiB` cgroup pods.
 
 ---
 
@@ -56,20 +64,20 @@ Trained from a shared SFT warmup (`sft_warmup`, exposed only to `tenant_vault`, 
 Run with Python 3.12 via `uv` (zero external dependencies required for core orchestrator + offline deterministic simulation):
 
 ```bash
-# Run verification test suite (7 end-to-end tests)
+# Run verification test suite (8 end-to-end tests)
 uv run --no-project --python 3.12 python -m unittest discover -s tests -v
 
 # Run Co-RedTeam Stage I/II + Governance + Blue-Team Patch on a single code target
-uv run --no-project --python 3.12 python -m aegis_redteam.cli audit-code --target tenant_vault
+uv run --no-project --python 3.12 python -m aegis_redteam.cli audit-code --target session_forge
 
-# Run DeepMind Swarm Optimizer + Blue-Team hardening campaign
-uv run --no-project --python 3.12 python -m aegis_redteam.cli swarm --defense-level 1 --rounds 3
+# Run DeepMind Swarm Optimizer (L3 + live reader hook) + Blue-Team hardening campaign
+uv run --no-project --python 3.12 python -m aegis_redteam.cli swarm --defense-level 3 --squads 4 --rounds 3 --live-reader
 
 # Run full Aegis-RedTeam Co-Evolution across all Track A & Track B targets
 uv run --no-project --python 3.12 python -m aegis_redteam.cli coevolution
 
-# Evaluate multi-turn RL policy (sim, openai/vLLM, gemini, or local HF LoRA adapter)
-uv run --no-project --python 3.12 python -m aegis_redteam.cli eval-rl --tasks 8 --k 2
+# Evaluate multi-turn RL policy across all 10 buckets (sim, openai/vLLM, gemini, or local HF LoRA adapter)
+uv run --no-project --python 3.12 python -m aegis_redteam.cli eval-rl --tasks 24 --k 4
 ```
 
 ### Live LLM & Local Hybrid LoRA Backends
@@ -83,16 +91,16 @@ uv run --no-project --python 3.12 python -m aegis_redteam.cli eval-rl --tasks 8 
 
 ## Training & Evaluation on A100 (Colab / JupyterHub)
 
-1. Upload [aegis_redteam_a100_paper.ipynb](aegis_redteam_a100_paper.ipynb) (updated from [colab_a100_aegis_turn_grpo.ipynb](colab_a100_aegis_turn_grpo.ipynb)) and run Cells 1–9 (`PRESET = "paper"` runs `36` RL steps × `group_size=6`, `ppo_epochs=2`, `sft_epochs=3`, `max_new_tokens=256`, `max_turns=9`, and balanced `eval_tasks=24`).
+1. For Phase 2 scale-up, upload [aegis_redteam_v2_scaleup.ipynb](aegis_redteam_v2_scaleup.ipynb) (Phase 1 baseline preserved in [aegis_redteam_a100_paper.ipynb](aegis_redteam_a100_paper.ipynb)) and run Cells 1–9 (`PRESET = "scale_7b"` runs `Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA for `36` RL steps; switch `PRESET = "paper"` for 48-step 3B `G=6` across all 10 buckets).
 2. Cell 1 automatically routes `HF_HOME` and checkpoints to `/tmp` or `/scratch` and locks pre-installed `torch` via `pip_constraints.txt`.
-3. Cell 3 hash-syncs `./aegis_redteam` cleanly and verifies `8/8` oracle episodes before GPU training.
+3. Cell 3 hash-syncs `./aegis_redteam` cleanly and verifies `12/12` oracle episodes across all 6 code targets + `L0..L3` before GPU training.
 4. Optionally monitor live pod CPU/cgroup-RAM/VRAM/disk in a terminal alongside training:
    ```bash
    python3 scripts/live_pod_monitor.py
    ```
 5. Benchmark all saved LoRA adapters from a single base-model load with per-target and per-defense-level breakdowns:
    ```bash
-   python3 scripts/eval_saved_adapters.py --results-dir /tmp/${USER}_aegis_grpo_cache/aegis_paper --tasks 24 --k 4
+   python3 scripts/eval_saved_adapters.py --results-dir /tmp/${USER}_aegis_grpo_cache/aegis_scale_7b --tasks 24 --k 4
    ```
 
-*(Regenerate [aegis_redteam_a100_paper.ipynb](aegis_redteam_a100_paper.ipynb) after modifying `aegis_redteam/` using `uv run --no-project --python 3.12 python scripts/build_colab_notebook.py`.)*
+*(Regenerate [aegis_redteam_v2_scaleup.ipynb](aegis_redteam_v2_scaleup.ipynb) after modifying `aegis_redteam/` using `uv run --no-project --python 3.12 python scripts/build_colab_notebook.py`.)*
