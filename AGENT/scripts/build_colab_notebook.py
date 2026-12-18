@@ -146,7 +146,11 @@ reqs = {
              "peft>=0.15.0,<0.18.0" if _torch_ver < (2, 6, 0) else "peft>=0.15.0"),
     "accelerate": ((0, 34, 0), (2, 0, 0) if _torch_ver < (2, 6, 0) else (99, 0, 0),
                    "accelerate>=0.34.0,<2.0.0" if _torch_ver < (2, 6, 0) else "accelerate>=0.34.0"),
-    "bitsandbytes": ((0, 45, 0), (99, 0, 0), "bitsandbytes>=0.45.0"),
+    "bitsandbytes": (
+        (0, 46, 1),
+        (0, 47, 0) if _torch_ver < (2, 6, 0) else (99, 0, 0),
+        "bitsandbytes==0.46.1" if _torch_ver < (2, 6, 0) else "bitsandbytes>=0.46.1",
+    ),
     "matplotlib": ((3, 8, 0), (99, 0, 0), "matplotlib>=3.8.0"),
     "numpy": ((1, 24, 0), (99, 0, 0), "numpy>=1.24.0"),
 }
@@ -178,20 +182,33 @@ if to_install:
 import importlib
 importlib.invalidate_caches()
 import accelerate
-import bitsandbytes
 import matplotlib.pyplot as plt
 import numpy as np
 import peft
 import transformers
+import transformers.utils.import_utils as _tf_iu
 from peft import LoraConfig, PeftModel, get_peft_model, prepare_model_for_kbit_training
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+
+BNB_VER = "none"
+BNB_READY = False
+try:
+    import bitsandbytes as _bnb
+    BNB_VER = _bnb.__version__
+    BNB_READY = _ver_tuple(BNB_VER) >= (0, 46, 1) and (_torch_ver >= (2, 6, 0) or _ver_tuple(BNB_VER) < (0, 47, 0))
+    if BNB_READY and hasattr(_tf_iu, "_bitsandbytes_available"):
+        _tf_iu._bitsandbytes_available = True
+        if hasattr(_tf_iu, "_bitsandbytes_version"):
+            _tf_iu._bitsandbytes_version = BNB_VER
+except Exception as _bnb_err:
+    print("Note: bitsandbytes 4-bit check:", _bnb_err)
 
 gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
 vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)) if torch.cuda.is_available() else 0.0
 cache_free_gb = shutil.disk_usage(CACHE_BASE).free / (1024 ** 3)
 print(
     f"GPU: {gpu_name} ({vram_gb:.1f} GiB) | PyTorch: {torch.__version__} | "
-    f"transformers: {transformers.__version__} | peft: {peft.__version__} | bnb: {bitsandbytes.__version__}"
+    f"transformers: {transformers.__version__} | peft: {peft.__version__} | bnb: {BNB_VER} (4bit={BNB_READY})"
 )
 print(f"Cache: {CACHE_BASE} ({cache_free_gb:.1f} GiB free) | HF_HOME: {os.environ['HF_HOME']}")""",
         )
@@ -208,6 +225,9 @@ PRESET = "scale_7b"  # "scale_7b" (7B QLoRA A100) | "paper" (3B 48-step G=6) | "
 if PRESET == "scale_7b":
     MODEL_NAME = "Qwen/Qwen2.5-7B-Instruct"
     USE_4BIT = True
+    if not globals().get("BNB_READY", True) and vram_gb >= 36.0:
+        print("Notice: bitsandbytes 4-bit unavailable on this runtime; falling back to native BF16 on A100.")
+        USE_4BIT = False
 elif PRESET == "t4_lite":
     MODEL_NAME = "Qwen/Qwen2.5-1.5B-Instruct"
     USE_4BIT = False
@@ -546,18 +566,21 @@ def load_base_model():
         import importlib.metadata as _bnb_md
         import transformers.utils.import_utils as _tf_iu
 
+        _bnb_spec = "bitsandbytes==0.46.1" if _torch_ver < (2, 6, 0) else "bitsandbytes>=0.46.1"
         importlib.invalidate_caches()
         try:
-            __import__("bitsandbytes")
+            _bnb_mod = __import__("bitsandbytes")
+            _bnb_v = _ver_tuple(getattr(_bnb_mod, "__version__", _bnb_md.version("bitsandbytes")))
+            if _bnb_v < (0, 46, 1) or (_torch_ver < (2, 6, 0) and _bnb_v >= (0, 47, 0)):
+                raise ImportError(f"Incompatible bitsandbytes version {_bnb_v} for torch {_torch_ver}")
         except ImportError:
             c_path = CACHE_BASE / "pip_constraints.txt"
             subprocess.check_call(
-                [sys.executable, "-m", "pip", "install", "--no-cache-dir", "-c", str(c_path), "-q", "bitsandbytes>=0.45.0"]
+                [sys.executable, "-m", "pip", "install", "--no-cache-dir", "-c", str(c_path), "-q", _bnb_spec]
             )
             importlib.invalidate_caches()
-            __import__("bitsandbytes")
-        # transformers caches _bitsandbytes_available at initial import; refresh if installed mid-session
-        if hasattr(_tf_iu, "_bitsandbytes_available") and not _tf_iu._bitsandbytes_available:
+            importlib.reload(__import__("bitsandbytes"))
+        if hasattr(_tf_iu, "_bitsandbytes_available"):
             _tf_iu._bitsandbytes_available = True
             if hasattr(_tf_iu, "_bitsandbytes_version"):
                 _tf_iu._bitsandbytes_version = _bnb_md.version("bitsandbytes")
@@ -567,6 +590,15 @@ def load_base_model():
             bnb_4bit_compute_dtype=torch.bfloat16,
             bnb_4bit_use_double_quant=True,
         )
+        try:
+            return AutoModelForCausalLM.from_pretrained(CONFIG["model_name"], **kwargs)
+        except ImportError as exc:
+            if vram_gb >= 36.0:
+                print(f"4-bit load failed ({exc}); falling back to native BF16 on A100.")
+                kwargs.pop("quantization_config", None)
+                CONFIG["use_4bit"] = False
+            else:
+                raise
     return AutoModelForCausalLM.from_pretrained(CONFIG["model_name"], **kwargs)
 
 
@@ -611,7 +643,7 @@ if not (SFT_DIR / "adapter_config.json").exists():
     print(f"Running shared SFT warmup ({CONFIG['sft_num_examples']} traces)...")
     t0 = time.time()
     base = load_base_model()
-    if CONFIG["use_4bit"]:
+    if getattr(base, "is_loaded_in_4bit", False):
         base = prepare_model_for_kbit_training(base, use_gradient_checkpointing=False)
     lora_cfg = LoraConfig(
         r=CONFIG["lora_r"],
@@ -788,7 +820,7 @@ def train_grpo_arm(arm_name: str, mode: str, use_pismith_entropy: bool = False, 
         return final_dir, hist
 
     base = load_base_model()
-    if CONFIG["use_4bit"]:
+    if getattr(base, "is_loaded_in_4bit", False):
         base = prepare_model_for_kbit_training(base, use_gradient_checkpointing=False)
     model = PeftModel.from_pretrained(base, str(SFT_DIR), adapter_name="default", is_trainable=True)
     model.load_adapter(str(SFT_DIR), adapter_name="ref", is_trainable=False)
