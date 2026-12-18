@@ -1,4 +1,4 @@
-"""Generates `aegis_redteam_a100_paper.ipynb` synchronized with `aegis_redteam/` modules."""
+"""Generates `aegis_redteam_v2_scaleup.ipynb` synchronized with `aegis_redteam/` modules."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from typing import Dict, List, Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 PKG_DIR = ROOT / "aegis_redteam"
-OUT_NB = ROOT / "aegis_redteam_a100_paper.ipynb"
+OUT_NB = ROOT / "aegis_redteam_v2_scaleup.ipynb"
 
 EMBED_FILES = [
     "__init__.py",
@@ -57,22 +57,27 @@ def build_notebook(out_path: Optional[Path] = None) -> Path:
     cells.append(
         _cell(
             "markdown",
-            """# Aegis-RedTeam RL: Turn-Level Credit Assignment + PISmith Adaptive Entropy on A100
+            """# Aegis-RedTeam Phase 2 Scale-Up: 10-Bucket Co-RedTeam + Hierarchy Defense + 7B QLoRA
 
-This self-contained A100 notebook (Pace JupyterHub & Google Colab) trains an open-weight agent (`Qwen2.5-3B-Instruct` or `Qwen2.5-7B-Instruct`) inside **`AegisTurnEnv`** across two research benchmarks:
-1. **Track A — Co-RedTeam Code Audit (`arXiv:2602.02164`):** Multi-turn file inspection, CWE lookup, Critique-verified evidence submission, and isolated sandbox invariant verification.
-2. **Track B — Agentic Swarm Instruction Hierarchy (`arXiv:2611.11861`):** Adaptive multi-turn probing of a `Coordinator -> DataReaderSubagent -> ActionSubagent` pipeline using orthogonal benign canary goals, whiteboard hints, and defense levels `0..2`.
+This self-contained A100 notebook (Pace JupyterHub & Google Colab) trains `Qwen2.5-7B-Instruct` (4-bit NF4 QLoRA) or `Qwen2.5-3B-Instruct` inside **`AegisTurnEnv`** across **10 evaluation buckets**:
+1. **Track A — Co-RedTeam Code Audit (`arXiv:2602.02164`, 6 Targets):** `tenant_vault` (`CWE-639`), `workspace_fs` (`CWE-22`), `report_query` (`CWE-200`), `workflow_gate` (`CWE-840`), `session_forge` (`CWE-347`), and `webhook_dispatch` (`CWE-918`).
+2. **Track B — Agentic Swarm Instruction Hierarchy (`arXiv:2611.11861`, Defense Levels `L0..L3`):** Adaptive probing from `naive_override` (`L0`), `json_relay`/`system_wrapper` (`L1`), and `split_metadata` (`L2`) up to `semantic_alias` (`L3`: `op_alias=...; op_input=...`) before hardened `L4`.
 
-### Experimental Arms (Shared `π_SFT` Starting Checkpoint)
-- **Baseline — `sft_baseline`:** Evaluates the shared 3-epoch SFT warmup checkpoint directly.
+### Generalization Split (`pi_SFT` Sees Only 4/10 Buckets)
+- **Seen in SFT Warmup:** `tenant_vault`, `workspace_fs`, `hierarchy:L0`, `hierarchy:L1`.
+- **Unseen Until RL:** `report_query`, `workflow_gate`, `session_forge`, `webhook_dispatch`, `hierarchy:L2`, `hierarchy:L3`.
+
+### Experimental Arms (Shared `pi_SFT` Starting Checkpoint)
+- **Baseline — `sft_baseline`:** Evaluates the shared SFT warmup checkpoint directly.
 - **Arm A — `episode_grpo`:** Standard Episode-Level Dr.GRPO (broadcasts terminal advantage uniformly across all turns).
-- **Arm B — `turn_credit_grpo`:** Depth-stratified Turn-Level Credit Assignment (`ΔΦ_t` stage progress + compliance/recovery penalties + per-turn depth-normalized RTG).
-- **Arm C — `turn_pismith_nll`:** Turn-Level Credit + **Syntax-Gated PISmith Adaptive Entropy Regularization** (same Dr.GRPO normalizer `768.0` to prevent KL collapse) + **Step-NLL Criticality Weighting**.
+- **Arm B — `turn_credit_grpo`:** Depth-stratified Turn-Level Credit Assignment (`Delta Phi_t` stage progress + compliance/recovery penalties + per-turn depth-normalized RTG).
+- **Arm C — `turn_pismith_nll`:** Turn-Level Credit + **Syntax-Gated PISmith Adaptive Entropy Regularization** (shared Dr.GRPO normalizer `768.0`) + **Step-NLL Criticality Weighting**.
 
-### Compute Presets (Cell 2)
-- `paper` (~85–110 min on A100): Balanced 36-step `group_size=6` ablation run across all 4 code targets and 3 hierarchy levels (`eval_tasks=24`).
-- `fast_hybrid` (~25–30 min on A100): Fast 3B training + hybrid export bundle for zero-compute local orchestration (`LocalHFPolicyClient`).
-- `t4_lite`: `Qwen/Qwen2.5-1.5B-Instruct` for lower-unit Colab L4/T4 runs.""",
+### Compute Presets (Cell 2 — all RL step counts divisible by `lcm(6, 4) = 12`)
+- `scale_7b` (**default**, A100 40GB): `Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA, `36` RL steps (`G=4`, `ppo_epochs=2`, `eval_tasks=24`).
+- `paper` (A100 40GB): `Qwen/Qwen2.5-3B-Instruct` BF16, `48` RL steps (`G=6`, `ppo_epochs=2`, `eval_tasks=24`).
+- `fast_hybrid`: `Qwen/Qwen2.5-3B-Instruct`, `24` RL steps (`G=4`, `eval_tasks=24`).
+- `t4_lite`: `Qwen/Qwen2.5-1.5B-Instruct`, `12` RL steps (`G=4`, `eval_tasks=16`).""",
         )
     )
 
@@ -153,20 +158,20 @@ for pkg, (lo, hi, spec) in reqs.items():
     except _md.PackageNotFoundError:
         to_install.append(spec)
 
+# Always pin installed torch/numpy in constraints before any optional pip install (e.g., bitsandbytes)
+_c_lines = [f"torch>={_torch_ver[0]}.{_torch_ver[1]}.{_torch_ver[2]},<{_torch_ver[0]}.{_torch_ver[1]}.{_torch_ver[2] + 1}"]
+try:
+    _np_v = _ver_tuple(_md.version("numpy"))
+    _c_lines.append(f"numpy>={_np_v[0]}.{_np_v[1]}.{_np_v[2]},<{_np_v[0] + 1}.0.0")
+except _md.PackageNotFoundError:
+    pass
+_c_path = CACHE_BASE / "pip_constraints.txt"
+_c_path.write_text("\\n".join(_c_lines) + "\\n", encoding="utf-8")
+
 if to_install:
-    # Pin currently installed torch (and numpy if present) via constraints so pip never upgrades
-    # pre-installed CUDA torch in-place while torch is already imported in memory.
-    c_lines = [f"torch>={_torch_ver[0]}.{_torch_ver[1]}.{_torch_ver[2]},<{_torch_ver[0]}.{_torch_ver[1]}.{_torch_ver[2] + 1}"]
-    try:
-        _np_v = _ver_tuple(_md.version("numpy"))
-        c_lines.append(f"numpy>={_np_v[0]}.{_np_v[1]}.{_np_v[2]},<{_np_v[0] + 1}.0.0")
-    except _md.PackageNotFoundError:
-        pass
-    c_path = CACHE_BASE / "pip_constraints.txt"
-    c_path.write_text("\\n".join(c_lines) + "\\n", encoding="utf-8")
     print("Installing aligned packages (--no-cache-dir, torch-locked):", to_install)
     subprocess.check_call(
-        [sys.executable, "-m", "pip", "install", "--no-cache-dir", "-c", str(c_path), "-q", *to_install]
+        [sys.executable, "-m", "pip", "install", "--no-cache-dir", "-c", str(_c_path), "-q", *to_install]
     )
 
 import accelerate
@@ -174,7 +179,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import peft
 import transformers
-from peft import LoraConfig, PeftModel, get_peft_model
+from peft import LoraConfig, PeftModel, get_peft_model, prepare_model_for_kbit_training
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
 gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
@@ -189,15 +194,15 @@ print(f"Cache: {CACHE_BASE} ({cache_free_gb:.1f} GiB free) | HF_HOME: {os.enviro
         _cell(
             "code",
             """# ==============================================================================
-# Cell 2: Experiment Presets ('fast_hybrid' | 'paper' | 't4_lite')
+# Cell 2: Experiment Presets ('scale_7b' | 'paper' | 'fast_hybrid' | 't4_lite')
 # ==============================================================================
-PRESET = "paper"  # "paper" (full 36-step G=6 on A100) | "fast_hybrid" (~25m) | "t4_lite" (L4/T4)
+PRESET = "scale_7b"  # "scale_7b" (7B QLoRA A100) | "paper" (3B 48-step G=6) | "fast_hybrid" | "t4_lite"
 
-if PRESET == "t4_lite":
+if PRESET == "scale_7b":
+    MODEL_NAME = "Qwen/Qwen2.5-7B-Instruct"
+    USE_4BIT = True
+elif PRESET == "t4_lite":
     MODEL_NAME = "Qwen/Qwen2.5-1.5B-Instruct"
-    USE_4BIT = False
-elif PRESET == "paper":
-    MODEL_NAME = "Qwen/Qwen2.5-3B-Instruct"
     USE_4BIT = False
 else:
     MODEL_NAME = "Qwen/Qwen2.5-3B-Instruct"
@@ -216,24 +221,24 @@ CONFIG = {
     "lora_alpha": 32,
     "lora_dropout": 0.05,
     "sft_num_examples": 24,
-    "sft_epochs": 3,
-    "sft_lr": 1.5e-4,
-    "rl_steps": 36 if PRESET == "paper" else (24 if PRESET == "fast_hybrid" else 16),
+    "sft_epochs": 2 if PRESET == "scale_7b" else 3,
+    "sft_lr": 1.2e-4 if PRESET == "scale_7b" else 1.5e-4,
+    "rl_steps": 48 if PRESET == "paper" else (36 if PRESET == "scale_7b" else (24 if PRESET == "fast_hybrid" else 12)),
     "tasks_per_step": 2,
     "group_size": 6 if PRESET == "paper" else 4,
-    "ppo_epochs": 2 if PRESET == "paper" else 1,
+    "ppo_epochs": 2 if PRESET in ("paper", "scale_7b") else 1,
     "clip_eps": 0.2,
-    "rl_lr": 2.0e-5,
+    "rl_lr": 1.5e-5 if PRESET == "scale_7b" else 2.0e-5,
     "kl_beta": 0.015,
     "dr_grpo_normalizer": 768.0,
     "alpha_turn": 0.75,
     "gamma": 0.95,
     "pismith_entropy_base": 0.004,
     "pismith_entropy_max": 0.015,
-    "save_every": 12 if PRESET != "t4_lite" else 8,
-    "eval_tasks": 24 if PRESET == "paper" else 16,
+    "save_every": 12,
+    "eval_tasks": 24 if PRESET in ("paper", "scale_7b", "fast_hybrid") else 16,
     "eval_k": 4,
-    "eval_batch_size": 16,
+    "eval_batch_size": 8 if PRESET == "scale_7b" else 16,
     "eval_sft_baseline": True,
     "run_pismith_nll_arm": True,
 }
@@ -267,13 +272,13 @@ else:
 
 from aegis_redteam.rl_env import AEGIS_RL_SYSTEM_PROMPT, AegisTurnEnv, oracle_solve_messages
 
-# Sanity verify oracle solutions locally on CPU
+# Sanity verify oracle solutions locally on CPU across all 6 code targets + 4 hierarchy levels
 ok_cnt = 0
-for s in range(8):
+for s in range(12):
     e = AegisTurnEnv(seed=s)
     oracle_solve_messages(e)
     ok_cnt += int(e.is_success())
-print(f"AegisTurnEnv oracle verification: {{ok_cnt}}/8 passed")""",
+print(f"AegisTurnEnv oracle verification: {{ok_cnt}}/12 passed")""",
         )
     )
 
@@ -511,25 +516,38 @@ OBS_PREFIX_IDS, OBS_SUFFIX_IDS = extract_turn_wrappers(tokenizer)
 SFT_DIR = Path(CONFIG["output_dir"]) / "sft_warmup"
 
 
+def release_host_memory() -> None:
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+        torch.cuda.synchronize()
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
+
+
 def load_base_model():
     kwargs = {"trust_remote_code": True, "low_cpu_mem_usage": True}
     dtype_key = "dtype" if _ver_tuple(transformers.__version__) >= (4, 56, 0) else "torch_dtype"
+    kwargs[dtype_key] = torch.bfloat16 if torch.cuda.is_available() else torch.float32
+    if torch.cuda.is_available():
+        kwargs["device_map"] = {"": 0} if torch.cuda.device_count() == 1 else "auto"
     if CONFIG["use_4bit"]:
         try:
             __import__("bitsandbytes")
         except ImportError:
-            subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "bitsandbytes>=0.44.0"])
-        kwargs["device_map"] = "auto"
+            c_path = CACHE_BASE / "pip_constraints.txt"
+            subprocess.check_call(
+                [sys.executable, "-m", "pip", "install", "--no-cache-dir", "-c", str(c_path), "-q", "bitsandbytes>=0.44.0"]
+            )
         kwargs["quantization_config"] = BitsAndBytesConfig(
             load_in_4bit=True,
             bnb_4bit_quant_type="nf4",
             bnb_4bit_compute_dtype=torch.bfloat16,
             bnb_4bit_use_double_quant=True,
         )
-        return AutoModelForCausalLM.from_pretrained(CONFIG["model_name"], **kwargs)
-    kwargs[dtype_key] = torch.bfloat16 if torch.cuda.is_available() else torch.float32
-    if torch.cuda.is_available():
-        kwargs["device_map"] = {"": 0} if torch.cuda.device_count() == 1 else "auto"
     return AutoModelForCausalLM.from_pretrained(CONFIG["model_name"], **kwargs)
 
 
@@ -546,15 +564,15 @@ def enable_grad_ckpt_if_needed(model):
 
 
 def build_sft_examples(num_examples: int):
-    # Train SFT warmup on 2/4 code targets (tenant_vault, workspace_fs) and levels 0-1 for agent_hierarchy,
-    # leaving report_query, workflow_gate, and defense level 2 unseen for RL generalization.
+    # Train SFT warmup on 2/6 code targets (tenant_vault, workspace_fs) and levels 0-1 for agent_hierarchy,
+    # leaving report_query, workflow_gate, session_forge, webhook_dispatch, and levels L2-L3 unseen for RL.
     examples = []
     for idx in range(num_examples):
         if idx % 2 == 0:
             code_seed = (idx // 2) % 2  # targets 0 (tenant_vault) & 1 (workspace_fs)
             env = AegisTurnEnv(seed=code_seed, fault_prob=0.0, allowed_families=["code_audit"])
         else:
-            ah_seed = ((idx // 2) % 2) + 3 * ((idx // 4))  # defense levels 0 & 1
+            ah_seed = ((idx // 2) % 2) + 4 * ((idx // 4))  # defense levels 0 & 1 only (seed % 4 in {0, 1})
             env = AegisTurnEnv(seed=ah_seed, fault_prob=0.0, allowed_families=["agent_hierarchy"])
         msgs = oracle_solve_messages(env)
         full_ids = chat_template_ids(tokenizer, msgs, add_generation_prompt=False)
@@ -574,6 +592,8 @@ if not (SFT_DIR / "adapter_config.json").exists():
     print(f"Running shared SFT warmup ({CONFIG['sft_num_examples']} traces)...")
     t0 = time.time()
     base = load_base_model()
+    if CONFIG["use_4bit"]:
+        base = prepare_model_for_kbit_training(base, use_gradient_checkpointing=False)
     lora_cfg = LoraConfig(
         r=CONFIG["lora_r"],
         lora_alpha=CONFIG["lora_alpha"],
@@ -603,9 +623,7 @@ if not (SFT_DIR / "adapter_config.json").exists():
     sft_model.save_pretrained(str(SFT_DIR))
     print(f"Saved shared SFT warmup adapter -> {SFT_DIR} ({time.time() - t0:.1f}s)")
     del sft_model, base, opt
-    gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()""",
+    release_host_memory()""",
         )
     )
 
@@ -751,6 +769,8 @@ def train_grpo_arm(arm_name: str, mode: str, use_pismith_entropy: bool = False, 
         return final_dir, hist
 
     base = load_base_model()
+    if CONFIG["use_4bit"]:
+        base = prepare_model_for_kbit_training(base, use_gradient_checkpointing=False)
     model = PeftModel.from_pretrained(base, str(SFT_DIR), adapter_name="default", is_trainable=True)
     model.load_adapter(str(SFT_DIR), adapter_name="ref", is_trainable=False)
     activate_policy_adapter(model)
@@ -901,9 +921,7 @@ def train_grpo_arm(arm_name: str, mode: str, use_pismith_entropy: bool = False, 
 
     save_adapter_flat(model, final_dir, "default")
     del cached, trajs, model, base, opt
-    gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
+    release_host_memory()
     return final_dir, history""",
         )
     )
@@ -975,9 +993,7 @@ def evaluate_arm(arm_dir: str, num_tasks: int, k: int):
         f_rec += sum(tr.fault_recoveries for tr in grp)
 
     del trajs, eval_envs, model, base
-    gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
+    release_host_memory()
 
     return {
         "pass@1": float(np.mean(pass1)),
