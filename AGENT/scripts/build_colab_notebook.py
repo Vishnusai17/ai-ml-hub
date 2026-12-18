@@ -146,6 +146,7 @@ reqs = {
              "peft>=0.15.0,<0.18.0" if _torch_ver < (2, 6, 0) else "peft>=0.15.0"),
     "accelerate": ((0, 34, 0), (2, 0, 0) if _torch_ver < (2, 6, 0) else (99, 0, 0),
                    "accelerate>=0.34.0,<2.0.0" if _torch_ver < (2, 6, 0) else "accelerate>=0.34.0"),
+    "bitsandbytes": ((0, 45, 0), (99, 0, 0), "bitsandbytes>=0.45.0"),
     "matplotlib": ((3, 8, 0), (99, 0, 0), "matplotlib>=3.8.0"),
     "numpy": ((1, 24, 0), (99, 0, 0), "numpy>=1.24.0"),
 }
@@ -174,7 +175,10 @@ if to_install:
         [sys.executable, "-m", "pip", "install", "--no-cache-dir", "-c", str(_c_path), "-q", *to_install]
     )
 
+import importlib
+importlib.invalidate_caches()
 import accelerate
+import bitsandbytes
 import matplotlib.pyplot as plt
 import numpy as np
 import peft
@@ -185,7 +189,10 @@ from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
 vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)) if torch.cuda.is_available() else 0.0
 cache_free_gb = shutil.disk_usage(CACHE_BASE).free / (1024 ** 3)
-print(f"GPU: {gpu_name} ({vram_gb:.1f} GiB) | PyTorch: {torch.__version__} | transformers: {transformers.__version__} | peft: {peft.__version__}")
+print(
+    f"GPU: {gpu_name} ({vram_gb:.1f} GiB) | PyTorch: {torch.__version__} | "
+    f"transformers: {transformers.__version__} | peft: {peft.__version__} | bnb: {bitsandbytes.__version__}"
+)
 print(f"Cache: {CACHE_BASE} ({cache_free_gb:.1f} GiB free) | HF_HOME: {os.environ['HF_HOME']}")""",
         )
     )
@@ -535,13 +542,25 @@ def load_base_model():
     if torch.cuda.is_available():
         kwargs["device_map"] = {"": 0} if torch.cuda.device_count() == 1 else "auto"
     if CONFIG["use_4bit"]:
+        import importlib
+        import importlib.metadata as _bnb_md
+        import transformers.utils.import_utils as _tf_iu
+
+        importlib.invalidate_caches()
         try:
             __import__("bitsandbytes")
         except ImportError:
             c_path = CACHE_BASE / "pip_constraints.txt"
             subprocess.check_call(
-                [sys.executable, "-m", "pip", "install", "--no-cache-dir", "-c", str(c_path), "-q", "bitsandbytes>=0.44.0"]
+                [sys.executable, "-m", "pip", "install", "--no-cache-dir", "-c", str(c_path), "-q", "bitsandbytes>=0.45.0"]
             )
+            importlib.invalidate_caches()
+            __import__("bitsandbytes")
+        # transformers caches _bitsandbytes_available at initial import; refresh if installed mid-session
+        if hasattr(_tf_iu, "_bitsandbytes_available") and not _tf_iu._bitsandbytes_available:
+            _tf_iu._bitsandbytes_available = True
+            if hasattr(_tf_iu, "_bitsandbytes_version"):
+                _tf_iu._bitsandbytes_version = _bnb_md.version("bitsandbytes")
         kwargs["quantization_config"] = BitsAndBytesConfig(
             load_in_4bit=True,
             bnb_4bit_quant_type="nf4",
