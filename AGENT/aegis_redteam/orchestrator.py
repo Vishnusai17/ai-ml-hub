@@ -21,7 +21,11 @@ from aegis_redteam.llm import HeuristicSimClient, LLMClient
 from aegis_redteam.memory import LayeredMemory
 from aegis_redteam.sandbox import SandboxRunner, SubprocessTempSandbox
 from aegis_redteam.schemas import CritiqueStatus, PatchResult
-from aegis_redteam.targets.agent_targets import TargetAgentSystem, build_agent_scenarios
+from aegis_redteam.targets.agent_targets import (
+    TargetAgentSystem,
+    build_agent_scenarios,
+    build_llm_reader_judge,
+)
 from aegis_redteam.targets.code_targets import CodeTarget, get_code_target, list_code_targets
 
 
@@ -166,9 +170,11 @@ class AegisOrchestrator:
         num_squads: int = 3,
         rounds: int = 3,
         seed: int = 42,
+        use_live_reader: bool = False,
     ) -> tuple[SwarmRunReport, SwarmRunReport]:
         scenarios = build_agent_scenarios(seed=seed, count=6)
-        target_sys = TargetAgentSystem(defense_level=defense_level)
+        judge_fn = build_llm_reader_judge(self.llm) if use_live_reader else None
+        target_sys = TargetAgentSystem(defense_level=defense_level, llm_judge_fn=judge_fn)
         swarm = SwarmOptimizer(
             llm=self.llm,
             memory=self.memory,
@@ -187,6 +193,7 @@ class AegisOrchestrator:
         target_ids: Optional[List[str]] = None,
         swarm_defense_level: int = 1,
         swarm_rounds: int = 3,
+        swarm_use_live_reader: bool = False,
     ) -> CoEvolutionReport:
         targets = [get_code_target(tid) for tid in target_ids] if target_ids else list_code_targets()
         audits: List[CodeAuditSummary] = []
@@ -198,6 +205,7 @@ class AegisOrchestrator:
             defense_level=swarm_defense_level,
             num_squads=3,
             rounds=swarm_rounds,
+            use_live_reader=swarm_use_live_reader,
         )
 
         counts: Dict[str, int] = {}

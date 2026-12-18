@@ -139,18 +139,20 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_swarm.add_argument("--defense-level", type=int, default=1)
     p_swarm.add_argument("--squads", type=int, default=3)
     p_swarm.add_argument("--rounds", type=int, default=3)
+    p_swarm.add_argument("--live-reader", action="store_true", help="Attach live LLM judge to DataReaderSubagent")
 
     p_coevo = sub.add_parser("coevolution", help="Run full Aegis-RedTeam co-evolution pipeline")
     p_coevo.add_argument("--defense-level", type=int, default=1)
     p_coevo.add_argument("--rounds", type=int, default=3)
+    p_coevo.add_argument("--live-reader", action="store_true", help="Attach live LLM judge to DataReaderSubagent")
 
     p_rl = sub.add_parser("check-rl-env", help="Verify AegisTurnEnv oracle traces across seeds")
-    p_rl.add_argument("--seeds", type=int, default=8)
+    p_rl.add_argument("--seeds", type=int, default=12)
 
     p_eval = sub.add_parser("eval-rl", help="Evaluate an LLM/HF policy on AegisTurnEnv with per-target breakdown")
-    p_eval.add_argument("--tasks", type=int, default=16)
+    p_eval.add_argument("--tasks", type=int, default=24)
     p_eval.add_argument("--k", type=int, default=4)
-    p_eval.add_argument("--max-turns", type=int, default=8)
+    p_eval.add_argument("--max-turns", type=int, default=9)
     p_eval.add_argument("--fault-prob", type=float, default=0.15)
     p_eval.add_argument("--temperature", type=float, default=0.7)
 
@@ -204,6 +206,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             defense_level=args.defense_level,
             num_squads=args.squads,
             rounds=args.rounds,
+            use_live_reader=args.live_reader,
         )
         print(
             json.dumps(
@@ -221,6 +224,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     report = orch.run_full_coevolution(
         swarm_defense_level=args.defense_level,
         swarm_rounds=args.rounds,
+        swarm_use_live_reader=args.live_reader,
     )
     print(json.dumps(report.to_dict(), indent=2))
     return 0
