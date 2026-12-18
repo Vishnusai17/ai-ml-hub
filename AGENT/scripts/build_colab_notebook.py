@@ -203,11 +203,12 @@ try:
 except Exception as _bnb_err:
     print("Note: bitsandbytes 4-bit check:", _bnb_err)
 
-gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
-vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)) if torch.cuda.is_available() else 0.0
+gpu_cnt = torch.cuda.device_count() if torch.cuda.is_available() else 0
+gpu_name = torch.cuda.get_device_name(0) if gpu_cnt > 0 else "CPU"
+vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)) if gpu_cnt > 0 else 0.0
 cache_free_gb = shutil.disk_usage(CACHE_BASE).free / (1024 ** 3)
 print(
-    f"GPU: {gpu_name} ({vram_gb:.1f} GiB) | PyTorch: {torch.__version__} | "
+    f"GPU: {gpu_name} ({vram_gb:.1f} GiB) x{gpu_cnt} | PyTorch: {torch.__version__} | "
     f"transformers: {transformers.__version__} | peft: {peft.__version__} | bnb: {BNB_VER} (4bit={BNB_READY})"
 )
 print(f"Cache: {CACHE_BASE} ({cache_free_gb:.1f} GiB free) | HF_HOME: {os.environ['HF_HOME']}")""",
@@ -560,7 +561,8 @@ def load_base_model():
     dtype_key = "dtype" if _ver_tuple(transformers.__version__) >= (4, 56, 0) else "torch_dtype"
     kwargs[dtype_key] = torch.bfloat16 if torch.cuda.is_available() else torch.float32
     if torch.cuda.is_available():
-        kwargs["device_map"] = {"": 0} if torch.cuda.device_count() == 1 else "auto"
+        # Pin single-model RL training/rollouts to GPU 0 so multi-GPU pods don't shard 7B across cuda:0/cuda:1
+        kwargs["device_map"] = {"": 0}
     if CONFIG["use_4bit"]:
         import importlib
         import importlib.metadata as _bnb_md
@@ -760,7 +762,7 @@ def sequence_logprobs_and_entropy(model, input_ids: torch.Tensor, compute_entrop
     # Chunked softmax over sequence length keeps peak VRAM low for Qwen's 151k vocab.
     logits = model(input_ids=input_ids).logits
     shift_logits = logits[:, :-1, :]
-    shift_labels = input_ids[:, 1:]
+    shift_labels = input_ids[:, 1:].to(logits.device)
     seq_len = shift_labels.shape[1]
 
     lp_chunks = []
@@ -775,8 +777,8 @@ def sequence_logprobs_and_entropy(model, input_ids: torch.Tensor, compute_entrop
             probs = log_probs.exp()
             ent_chunks.append(-(probs * log_probs).sum(dim=-1))
 
-    token_lp = torch.cat(lp_chunks, dim=1)
-    token_ent = torch.cat(ent_chunks, dim=1) if compute_entropy else None
+    token_lp = torch.cat(lp_chunks, dim=1).to(input_ids.device)
+    token_ent = torch.cat(ent_chunks, dim=1).to(input_ids.device) if compute_entropy else None
     return token_lp, token_ent
 
 
