@@ -15,6 +15,25 @@
 
 ---
 
+## Latest A100 `paper` Results (`saved_aegis_paper_v2` — 36 RL Steps, `G=6`, 3-Epoch SFT)
+
+Combining restored **3-epoch SFT** (`1.5e-4`) with **depth-stratified local credit**, **channel-gated L2 shaping**, **explicit `exit=0` stdout feedback**, and **`256`-token rollouts** across **24 balanced unseen tasks × 4 rollouts (`96` episodes/arm, `fault_prob=0.15`)**:
+
+![Aegis-RedTeam Paper Run 2 Results](saved_aegis_paper_v2/aegis_rl_results.png)
+
+| Arm | `pass@1` | `pass@4` | `pass^4` | Viol. | Syn. | `report_query*` | `tenant_vault` | `workflow_gate*` | `workspace_fs` | `L0` | `L1` | `L2*` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `sft_baseline` | 0.417 | 0.542 | 0.375 | 87 | 18 | 0.083 | 0.917 | 0.000 | **1.000** | 1.000 | 0.188 | 0.000 |
+| `episode_grpo` | 0.667 | 0.708 | 0.625 | 10 | 23 | 0.750 | **1.000** | 0.000 | 0.833 | 1.000 | 1.000 | 0.000 |
+| **`turn_credit_grpo`** | **0.833** | **0.958** | **0.792** | **0** | **0** | **1.000** | **1.000** | 0.250 | 0.917 | **1.000** | **1.000** | **0.813** |
+| **`turn_pismith_nll`** | 0.708 | 0.833 | 0.583 | **0** | 3 | 0.917 | **1.000** | **0.667** | 0.750 | **1.000** | **1.000** | 0.000 |
+
+- **`turn_credit_grpo`** achieved **`95.8%` `pass@4`**, **`79.2%` `pass^4`** (`2.1×` SFT), **0 policy violations (`0/96`)**, **0 syntax errors (`0/96`)**, **`100%` on unseen `report_query`**, and **`81.3%` on unseen `hierarchy:L2`** (vs. `0.0%` on both SFT and `episode_grpo`).
+- **`turn_pismith_nll`** also achieved **0 policy violations**, cut training syntax errors **`11×`** vs. `episode_grpo` (`20` vs. `220`), and hit **`66.7%` on unseen `workflow_gate`** (`2.67×` `turn_credit_grpo`, vs. `0.0%` on SFT & `episode_grpo`).
+- *(Source: [saved_aegis_paper_v2/eval_summary.json](saved_aegis_paper_v2/eval_summary.json); earlier softer-SFT Paper Run 1 where `turn_pismith_nll` hit `1.00` on `L2` is archived in [saved_aegis_paper_metrics/](saved_aegis_paper_metrics/). Full technical walkthrough: [Aegis_RedTeam_Complete_Guide.pdf](Aegis_RedTeam_Complete_Guide.pdf).)*
+
+---
+
 ## Initial A100 `fast_hybrid` Results (`Qwen/Qwen2.5-3B-Instruct`)
 
 Trained from a shared SFT warmup (`sft_warmup`, exposed only to `tenant_vault`, `workspace_fs`, and defense levels `L0`–`L1`; leaving `report_query`, `workflow_gate`, and `L2` unseen) with transient `503` sandbox fault injection (`fault_prob=0.15` at eval):
@@ -57,7 +76,7 @@ uv run --no-project --python 3.12 python -m aegis_redteam.cli eval-rl --tasks 8 
 - Remote APIs: `--backend openai` (`--base-url` for OpenAI/vLLM/Ollama) or `--backend gemini` (`GEMINI_API_KEY`).
 - Downloaded LoRA adapter (`LocalHFPolicyClient` auto-resolves base model from `adapter_config.json`):
   ```bash
-  python -m aegis_redteam.cli --backend hf --model ./aegis_fast_hybrid_results/turn_pismith_nll/final_adapter eval-rl --tasks 16 --k 4
+  python -m aegis_redteam.cli --backend hf --model ./aegis_fast_hybrid_results/turn_pismith_nll/final_adapter eval-rl --tasks 24 --k 4
   ```
 
 ---
