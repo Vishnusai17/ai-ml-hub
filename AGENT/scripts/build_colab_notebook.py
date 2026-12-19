@@ -691,6 +691,10 @@ if not (SFT_DIR / "adapter_config.json").exists():
         task_type="CAUSAL_LM",
     )
     sft_model = get_peft_model(base, lora_cfg)
+    if globals().get("COMPUTE_DTYPE") == torch.float16:
+        for p in sft_model.parameters():
+            if p.requires_grad and p.dtype != torch.float32:
+                p.data = p.data.float()
     enable_grad_ckpt_if_needed(sft_model)
     sft_data = build_sft_examples(CONFIG["sft_num_examples"])
     opt = torch.optim.AdamW([p for p in sft_model.parameters() if p.requires_grad], lr=CONFIG["sft_lr"])
@@ -830,9 +834,12 @@ def build_token_tensors(traj: AegisTrajectory, turn_advs: List[float], device: t
 
 def activate_policy_adapter(model) -> None:
     model.set_adapter("default")
+    keep_fp32 = globals().get("COMPUTE_DTYPE") == torch.float16
     for n, p in model.named_parameters():
         if ".default." in n:
             p.requires_grad = True
+            if keep_fp32 and p.dtype != torch.float32:
+                p.data = p.data.float()
         elif ".ref." in n:
             p.requires_grad = False
 
