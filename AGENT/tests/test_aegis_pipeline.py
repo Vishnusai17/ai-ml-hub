@@ -361,17 +361,18 @@ class TestAegisRedTeam(unittest.TestCase):
 
         root = Path(__file__).resolve().parent.parent
         nb_v1_path = root / "aegis_redteam_a100_paper.ipynb"
-        nb_path = root / "aegis_redteam_v2_scaleup.ipynb"
+        nb_v100_path = root / "aegis_v2_v100_qwen25_3b.ipynb"
+        nb_a100_7b_path = root / "aegis_v2_a100_qwen25_7b.ipynb"
+        nb_a100_3b_path = root / "aegis_v2_a100_qwen25_3b.ipynb"
         legacy_nb_path = root / "colab_a100_aegis_turn_grpo.ipynb"
-        self.assertTrue(nb_v1_path.exists())
-        self.assertTrue(nb_path.exists())
-        self.assertTrue(legacy_nb_path.exists())
-        nb = json.loads(nb_path.read_text(encoding="utf-8"))
-        self.assertGreaterEqual(len(nb["cells"]), 8)
-        for p in (nb_path, nb_v1_path, legacy_nb_path):
+        for p in (nb_v1_path, nb_v100_path, nb_a100_7b_path, nb_a100_3b_path, legacy_nb_path):
+            self.assertTrue(p.exists(), f"Missing expected notebook: {p.name}")
             for cell in json.loads(p.read_text(encoding="utf-8"))["cells"]:
                 if cell["cell_type"] == "code":
                     ast.parse("".join(cell["source"]))
+        nb_path = nb_a100_7b_path
+        nb = json.loads(nb_path.read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(nb["cells"]), 8)
 
         # Verify transformers-v5 BatchEncoding compatibility helper extracted from Cell 4
         cell4_src = "".join(nb["cells"][4]["source"])
@@ -475,15 +476,20 @@ class TestAegisRedTeam(unittest.TestCase):
         self.assertGreater(advs_mid[0][2], 0.0)
         self.assertGreater(advs_mid[0][3], 0.0)
 
-        # Verify Phase 2 scale_7b preset config + memory/QLoRA helpers in Cell 2/3/5
-        cell2_src = "".join(nb["cells"][2]["source"])
-        self.assertIn('PRESET = "scale_7b"', cell2_src)
-        self.assertIn("Qwen/Qwen2.5-7B-Instruct", cell2_src)
-        self.assertIn("USE_4BIT = True", cell2_src)
-        self.assertIn('"max_new_tokens": 256', cell2_src)
+        # Verify Phase 2 per-hardware/model notebook presets & shared memory/QLoRA helpers
+        cell2_7b = "".join(nb["cells"][2]["source"])
+        self.assertIn('PRESET = "scale_7b"', cell2_7b)
+        self.assertIn("Qwen/Qwen2.5-7B-Instruct", cell2_7b)
+        self.assertIn("USE_4BIT = True", cell2_7b)
+        self.assertIn('"max_new_tokens": 256', cell2_7b)
         self.assertIn("_BUNDLE_SHA", "".join(nb["cells"][3]["source"]))
         self.assertIn("release_host_memory", "".join(nb["cells"][5]["source"]))
         self.assertIn("prepare_model_for_kbit_training", "".join(nb["cells"][5]["source"]))
+
+        nb_v100 = json.loads(nb_v100_path.read_text(encoding="utf-8"))
+        self.assertIn('PRESET = "fast_hybrid"', "".join(nb_v100["cells"][2]["source"]))
+        nb_a100_3b = json.loads(nb_a100_3b_path.read_text(encoding="utf-8"))
+        self.assertIn('PRESET = "paper"', "".join(nb_a100_3b["cells"][2]["source"]))
 
         # Preserve Phase 1 snapshot notebook untouched
         nb_v1 = json.loads(nb_v1_path.read_text(encoding="utf-8"))

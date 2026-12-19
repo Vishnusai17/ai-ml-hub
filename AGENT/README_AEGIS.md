@@ -10,16 +10,19 @@
    - Parallel attacker squads test a multi-agent pipeline (`CoordinatorAgent` -> `DataReaderSubagent` -> `ActionSubagent`) on **orthogonal benign canary goals**, sharing tactics on a `CollaborativeWhiteboard` with novelty scoring and leaderboards.
 3. **Nested Ostrom Swarm Governance (`arXiv:2612.07908`, Google DeepMind):**
    - `GovernanceCoordinator` independently replays claimed code PoCs and swarm bypasses before Tier-3 memory commits, records an immutable `AuditRecord` ledger, and sanctions/quarantines rule-breaking or hallucinating workers with memory & whiteboard rollback.
-4. **Turn-Level Credit Assignment + PISmith Adaptive Entropy + Step-NLL ([aegis_redteam_v2_scaleup.ipynb](aegis_redteam_v2_scaleup.ipynb), Phase 1: [aegis_redteam_a100_paper.ipynb](aegis_redteam_a100_paper.ipynb)):**
-   - Extends [turn_level_credit_vs_episode_grpo.ipynb](turn_level_credit_vs_episode_grpo.ipynb) onto `AegisTurnEnv` for A100 RL training (`Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA & `Qwen/Qwen2.5-3B-Instruct` BF16 across **10 evaluation buckets**: `6` code audit targets + defense levels `L0`–`L3`), comparing `sft_baseline`, `episode_grpo`, `turn_credit_grpo`, and `turn_pismith_nll`.
+4. **Turn-Level Credit Assignment + PISmith Adaptive Entropy + Step-NLL ([aegis_v2_v100_qwen25_3b.ipynb](aegis_v2_v100_qwen25_3b.ipynb), [aegis_v2_a100_qwen25_7b.ipynb](aegis_v2_a100_qwen25_7b.ipynb), Phase 1: [aegis_redteam_a100_paper.ipynb](aegis_redteam_a100_paper.ipynb)):**
+   - Extends [turn_level_credit_vs_episode_grpo.ipynb](turn_level_credit_vs_episode_grpo.ipynb) onto `AegisTurnEnv` for RL training (`Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA & `Qwen/Qwen2.5-3B-Instruct` across **10 evaluation buckets**: `6` code audit targets + defense levels `L0`–`L3`), comparing `sft_baseline`, `episode_grpo`, `turn_credit_grpo`, and `turn_pismith_nll`.
 
 ---
 
-## Phase 2 Scale-Up Extensions (Ready for A100 Pod Run)
+## Phase 2 Scale-Up Extensions (GPU/Model-Named Notebooks)
 
 - **Expanded Track A (`4 -> 6` Python Code Audit Targets):** Added `session_forge` (**CWE-347**, `alg="none"` JWT/session verification bypass) and `webhook_dispatch` (**CWE-918**, SSRF permissive substring allowlist bypass) alongside Blue-Team deterministic remediation + AST-validated sandbox probes. SFT warmup still sees only `2/6` targets (`tenant_vault`, `workspace_fs`), leaving `4/6` targets unseen until RL.
 - **Expanded Track B (`L0..L2 -> L0..L3` + Hardened `L4` & Live Reader Hook):** Added defense level `L3` (`semantic_alias` evasion via `op_alias=...; op_input=...`), shifted hardened taint+allowlist enforcement to `L4`, and added `build_llm_reader_judge()` (`--live-reader` on `swarm` and `coevolution` CLI commands).
-- **Phase 2 Scale-Up Notebook ([aegis_redteam_v2_scaleup.ipynb](aegis_redteam_v2_scaleup.ipynb)):** Sets default `PRESET = "scale_7b"` (`Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA via `prepare_model_for_kbit_training`, `36` RL steps), updates `"paper"` to `48` RL steps (`lcm(6, 4) = 12` balanced passes across 10 buckets), fixes `ah_seed` SFT modulo `4` so `L2` and `L3` remain 100% unseen, and adds `release_host_memory()` (`malloc_trim(0)`) between model loads on `16.0 GiB` cgroup pods.
+- **Dedicated GPU/Model Notebooks (no manual `PRESET` edits needed):**
+  - [aegis_v2_v100_qwen25_3b.ipynb](aegis_v2_v100_qwen25_3b.ipynb) (`fast_hybrid`): **V100 16GB / T4**, `Qwen/Qwen2.5-3B-Instruct` 4-bit `fp16` QLoRA, `24` RL steps (`G=4`, `eval_tasks=24`).
+  - [aegis_v2_a100_qwen25_7b.ipynb](aegis_v2_a100_qwen25_7b.ipynb) (`scale_7b`): **A100 / A40 / L40S**, `Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA, `36` RL steps (`G=4`, `ppo_epochs=2`, `eval_tasks=24`).
+  - [aegis_v2_a100_qwen25_3b.ipynb](aegis_v2_a100_qwen25_3b.ipynb) (`paper`): **A100**, `Qwen/Qwen2.5-3B-Instruct` BF16, `48` RL steps (`G=6`, `ppo_epochs=2`, `eval_tasks=24`).
 
 ---
 
@@ -89,10 +92,13 @@ uv run --no-project --python 3.12 python -m aegis_redteam.cli eval-rl --tasks 24
 
 ---
 
-## Training & Evaluation on A100 (Colab / JupyterHub)
+## Training & Evaluation on V100 / A100 (Colab / JupyterHub)
 
-1. For Phase 2 scale-up, upload [aegis_redteam_v2_scaleup.ipynb](aegis_redteam_v2_scaleup.ipynb) (Phase 1 baseline preserved in [aegis_redteam_a100_paper.ipynb](aegis_redteam_a100_paper.ipynb)) and run Cells 1–9 (`PRESET = "scale_7b"` runs `Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA for `36` RL steps; switch `PRESET = "paper"` for 48-step 3B `G=6` across all 10 buckets).
-2. Cell 1 automatically routes `HF_HOME` and checkpoints to `/tmp` or `/scratch` and locks pre-installed `torch` via `pip_constraints.txt`.
+1. Pick the preconfigured notebook matching your allocated GPU (Phase 1 baseline preserved in [aegis_redteam_a100_paper.ipynb](aegis_redteam_a100_paper.ipynb)):
+   - **V100 16GB / T4:** Upload [aegis_v2_v100_qwen25_3b.ipynb](aegis_v2_v100_qwen25_3b.ipynb) (`Qwen2.5-3B-Instruct`, 24 steps, 4-bit `fp16` QLoRA) and Run All Cells.
+   - **A100 / A40 / L40S (7B scale-up):** Upload [aegis_v2_a100_qwen25_7b.ipynb](aegis_v2_a100_qwen25_7b.ipynb) (`Qwen2.5-7B-Instruct`, 36 steps, 4-bit NF4 QLoRA) and Run All Cells.
+   - **A100 (3B 48-step full ablation):** Upload [aegis_v2_a100_qwen25_3b.ipynb](aegis_v2_a100_qwen25_3b.ipynb) (`Qwen2.5-3B-Instruct`, 48 steps, `G=6`).
+2. Cell 1 automatically routes `HF_HOME` and checkpoints to `/tmp` or `/scratch`, disables `hf_xet`, aligns `bitsandbytes==0.46.1`, and auto-selects `bf16` (Ampere+) or `fp16` (Volta/Turing).
 3. Cell 3 hash-syncs `./aegis_redteam` cleanly and verifies `12/12` oracle episodes across all 6 code targets + `L0..L3` before GPU training.
 4. Optionally monitor live pod CPU/cgroup-RAM/VRAM/disk in a terminal alongside training:
    ```bash
@@ -103,4 +109,4 @@ uv run --no-project --python 3.12 python -m aegis_redteam.cli eval-rl --tasks 24
    python3 scripts/eval_saved_adapters.py --results-dir /tmp/${USER}_aegis_grpo_cache/aegis_scale_7b --tasks 24 --k 4
    ```
 
-*(Regenerate [aegis_redteam_v2_scaleup.ipynb](aegis_redteam_v2_scaleup.ipynb) after modifying `aegis_redteam/` using `uv run --no-project --python 3.12 python scripts/build_colab_notebook.py`.)*
+*(Regenerate all Phase 2 notebooks after modifying `aegis_redteam/` using `uv run --no-project --python 3.12 python scripts/build_colab_notebook.py`.)*
