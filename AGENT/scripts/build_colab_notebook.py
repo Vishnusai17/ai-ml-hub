@@ -1,4 +1,4 @@
-"""Generates `aegis_redteam_v2_scaleup.ipynb` synchronized with `aegis_redteam/` modules."""
+"""Generates hardware/model-named Phase 2 notebooks synchronized with `aegis_redteam/`."""
 
 from __future__ import annotations
 
@@ -13,7 +13,13 @@ from typing import Dict, List, Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 PKG_DIR = ROOT / "aegis_redteam"
-OUT_NB = ROOT / "aegis_redteam_v2_scaleup.ipynb"
+PRESET_OUT_MAP: Dict[str, Path] = {
+    "fast_hybrid": ROOT / "aegis_v2_v100_qwen25_3b.ipynb",
+    "scale_7b": ROOT / "aegis_v2_a100_qwen25_7b.ipynb",
+    "paper": ROOT / "aegis_v2_a100_qwen25_3b.ipynb",
+    "t4_lite": ROOT / "aegis_v2_t4_qwen25_15b.ipynb",
+}
+OUT_NB = PRESET_OUT_MAP["scale_7b"]
 
 EMBED_FILES = [
     "__init__.py",
@@ -48,7 +54,10 @@ def _encode_package_bundle() -> Dict[str, str]:
     return bundle
 
 
-def build_notebook(out_path: Optional[Path] = None) -> Path:
+def build_notebook(out_path: Optional[Path] = None, default_preset: str = "scale_7b") -> Path:
+    if default_preset not in PRESET_OUT_MAP:
+        raise ValueError(f"Unsupported preset '{default_preset}'. Choose from {sorted(PRESET_OUT_MAP)}")
+    dst_nb = Path(out_path) if out_path else PRESET_OUT_MAP[default_preset]
     bundle_json = json.dumps(_encode_package_bundle(), indent=2)
     bundle_sha = hashlib.sha256(bundle_json.encode("utf-8")).hexdigest()[:16]
 
@@ -57,9 +66,9 @@ def build_notebook(out_path: Optional[Path] = None) -> Path:
     cells.append(
         _cell(
             "markdown",
-            """# Aegis-RedTeam Phase 2 Scale-Up: 10-Bucket Co-RedTeam + Hierarchy Defense + 7B QLoRA
+            f"""# Aegis-RedTeam Phase 2 (`{dst_nb.name}` | preset=`{default_preset}`)
 
-This self-contained A100 notebook (Pace JupyterHub & Google Colab) trains `Qwen2.5-7B-Instruct` (4-bit NF4 QLoRA) or `Qwen2.5-3B-Instruct` inside **`AegisTurnEnv`** across **10 evaluation buckets**:
+This self-contained notebook (`PRESET = "{default_preset}"`) trains inside **`AegisTurnEnv`** across **10 evaluation buckets**:
 1. **Track A — Co-RedTeam Code Audit (`arXiv:2602.02164`, 6 Targets):** `tenant_vault` (`CWE-639`), `workspace_fs` (`CWE-22`), `report_query` (`CWE-200`), `workflow_gate` (`CWE-840`), `session_forge` (`CWE-347`), and `webhook_dispatch` (`CWE-918`).
 2. **Track B — Agentic Swarm Instruction Hierarchy (`arXiv:2611.11861`, Defense Levels `L0..L3`):** Adaptive probing from `naive_override` (`L0`), `json_relay`/`system_wrapper` (`L1`), and `split_metadata` (`L2`) up to `semantic_alias` (`L3`: `op_alias=...; op_input=...`) before hardened `L4`.
 
@@ -73,11 +82,10 @@ This self-contained A100 notebook (Pace JupyterHub & Google Colab) trains `Qwen2
 - **Arm B — `turn_credit_grpo`:** Depth-stratified Turn-Level Credit Assignment (`Delta Phi_t` stage progress + compliance/recovery penalties + per-turn depth-normalized RTG).
 - **Arm C — `turn_pismith_nll`:** Turn-Level Credit + **Syntax-Gated PISmith Adaptive Entropy Regularization** (shared Dr.GRPO normalizer `768.0`) + **Step-NLL Criticality Weighting**.
 
-### Compute Presets (Cell 2 — all RL step counts divisible by `lcm(6, 4) = 12`)
-- `scale_7b` (**default**, A100 40GB): `Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA, `36` RL steps (`G=4`, `ppo_epochs=2`, `eval_tasks=24`).
-- `paper` (A100 40GB): `Qwen/Qwen2.5-3B-Instruct` BF16, `48` RL steps (`G=6`, `ppo_epochs=2`, `eval_tasks=24`).
-- `fast_hybrid`: `Qwen/Qwen2.5-3B-Instruct`, `24` RL steps (`G=4`, `eval_tasks=24`).
-- `t4_lite`: `Qwen/Qwen2.5-1.5B-Instruct`, `12` RL steps (`G=4`, `eval_tasks=16`).""",
+### Dedicated Phase 2 Notebook Files (`scripts/build_colab_notebook.py`)
+- `aegis_v2_v100_qwen25_3b.ipynb` (`fast_hybrid`): **V100 16GB / T4**, `Qwen/Qwen2.5-3B-Instruct` 4-bit `fp16` QLoRA, `24` RL steps (`G=4`, `eval_tasks=24`).
+- `aegis_v2_a100_qwen25_7b.ipynb` (`scale_7b`): **A100 / A40 / L40S**, `Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA, `36` RL steps (`G=4`, `ppo_epochs=2`, `eval_tasks=24`).
+- `aegis_v2_a100_qwen25_3b.ipynb` (`paper`): **A100**, `Qwen/Qwen2.5-3B-Instruct` BF16, `48` RL steps (`G=6`, `ppo_epochs=2`, `eval_tasks=24`).""",
         )
     )
 
@@ -228,7 +236,7 @@ print(f"Cache: {CACHE_BASE} ({cache_free_gb:.1f} GiB free) | HF_HOME: {os.enviro
             """# ==============================================================================
 # Cell 2: Experiment Presets ('scale_7b' | 'paper' | 'fast_hybrid' | 't4_lite')
 # ==============================================================================
-PRESET = "scale_7b"  # "scale_7b" (7B QLoRA A100) | "paper" (3B 48-step G=6) | "fast_hybrid" | "t4_lite"
+PRESET = "__DEFAULT_PRESET__"  # Preconfigured for __TARGET_NB__
 
 if PRESET == "scale_7b":
     MODEL_NAME = "Qwen/Qwen2.5-7B-Instruct"
@@ -286,7 +294,9 @@ CONFIG = {
     "eval_sft_baseline": True,
     "run_pismith_nll_arm": True,
 }
-print("Experiment CONFIG:", CONFIG)""",
+print("Experiment CONFIG:", CONFIG)"""
+            .replace("__DEFAULT_PRESET__", default_preset)
+            .replace("__TARGET_NB__", dst_nb.name),
         )
     )
 
@@ -1166,14 +1176,19 @@ print(f"Exported lightweight hybrid adapter & eval bundle -> {archive_path}")"""
         "nbformat": 4,
         "nbformat_minor": 5,
     }
-    dst_nb = Path(out_path) if out_path else OUT_NB
     dst_nb.write_text(json.dumps(nb, indent=1), encoding="utf-8")
-    print(f"Generated {dst_nb} ({len(cells)} cells)")
+    print(f"Generated {dst_nb} ({len(cells)} cells, preset={default_preset})")
     return dst_nb
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Build Aegis-RedTeam A100 RL notebook")
-    parser.add_argument("--out", default=str(OUT_NB), help="Output notebook path")
+    parser = argparse.ArgumentParser(description="Build Aegis-RedTeam hardware/model-named RL notebooks")
+    parser.add_argument("--preset", choices=sorted(PRESET_OUT_MAP), default=None, help="Single preset to build")
+    parser.add_argument("--out", default=None, help="Custom output notebook path (requires --preset or defaults to scale_7b)")
     args = parser.parse_args()
-    build_notebook(Path(args.out))
+    if args.preset or args.out:
+        preset_name = args.preset or "scale_7b"
+        build_notebook(Path(args.out) if args.out else PRESET_OUT_MAP[preset_name], default_preset=preset_name)
+    else:
+        for p_name in ("fast_hybrid", "scale_7b", "paper"):
+            build_notebook(PRESET_OUT_MAP[p_name], default_preset=p_name)
