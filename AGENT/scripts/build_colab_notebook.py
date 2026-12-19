@@ -210,11 +210,13 @@ except Exception as _bnb_err:
 
 gpu_cnt = torch.cuda.device_count() if torch.cuda.is_available() else 0
 gpu_name = torch.cuda.get_device_name(0) if gpu_cnt > 0 else "CPU"
+gpu_cc = torch.cuda.get_device_capability(0) if gpu_cnt > 0 else (0, 0)
 vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)) if gpu_cnt > 0 else 0.0
+COMPUTE_DTYPE = torch.bfloat16 if (gpu_cnt > 0 and gpu_cc[0] >= 8) else (torch.float16 if gpu_cnt > 0 else torch.float32)
 cache_free_gb = shutil.disk_usage(CACHE_BASE).free / (1024 ** 3)
 print(
-    f"GPU: {gpu_name} ({vram_gb:.1f} GiB) x{gpu_cnt} | PyTorch: {torch.__version__} | "
-    f"transformers: {transformers.__version__} | peft: {peft.__version__} | bnb: {BNB_VER} (4bit={BNB_READY})"
+    f"GPU: {gpu_name} ({vram_gb:.1f} GiB, sm_{gpu_cc[0]}{gpu_cc[1]}) x{gpu_cnt} | dtype: {COMPUTE_DTYPE} | "
+    f"PyTorch: {torch.__version__} | transformers: {transformers.__version__} | peft: {peft.__version__} | bnb: {BNB_VER} (4bit={BNB_READY})"
 )
 print(f"Cache: {CACHE_BASE} ({cache_free_gb:.1f} GiB free) | HF_HOME: {os.environ['HF_HOME']}")""",
         )
@@ -240,6 +242,15 @@ elif PRESET == "t4_lite":
 else:
     MODEL_NAME = "Qwen/Qwen2.5-3B-Instruct"
     USE_4BIT = False
+
+if 0.0 < vram_gb < 22.0:
+    if globals().get("BNB_READY", False):
+        USE_4BIT = True  # Use 4-bit QLoRA (+ fp32 LoRA/norm adapters) on 16GB V100/T4
+    if PRESET == "scale_7b":
+        print(
+            "WARNING: 16GB pre-Ampere/T4 GPU detected — 7B training is slow on 16GB (no native bf16). "
+            "If time-limited, switch PRESET = 'fast_hybrid' (3B) or wait for an A100/A40/L40 pod."
+        )
 
 CONFIG = {
     "preset": PRESET,
@@ -271,7 +282,7 @@ CONFIG = {
     "save_every": 12,
     "eval_tasks": 24 if PRESET in ("paper", "scale_7b", "fast_hybrid") else 16,
     "eval_k": 4,
-    "eval_batch_size": 8 if PRESET == "scale_7b" else 16,
+    "eval_batch_size": 4 if (0.0 < vram_gb < 22.0) else (8 if PRESET == "scale_7b" else 16),
     "eval_sft_baseline": True,
     "run_pismith_nll_arm": True,
 }
@@ -584,7 +595,7 @@ def load_base_model():
     if CONFIG["model_name"] in _SNAPSHOT_DONE:
         kwargs["local_files_only"] = True
     dtype_key = "dtype" if _ver_tuple(transformers.__version__) >= (4, 56, 0) else "torch_dtype"
-    kwargs[dtype_key] = torch.bfloat16 if torch.cuda.is_available() else torch.float32
+    kwargs[dtype_key] = globals().get("COMPUTE_DTYPE", torch.bfloat16 if torch.cuda.is_available() else torch.float32)
     if torch.cuda.is_available():
         # Pin single-model RL training/rollouts to GPU 0 so multi-GPU pods don't shard 7B across cuda:0/cuda:1
         kwargs["device_map"] = {"": 0}
@@ -614,7 +625,7 @@ def load_base_model():
         kwargs["quantization_config"] = BitsAndBytesConfig(
             load_in_4bit=True,
             bnb_4bit_quant_type="nf4",
-            bnb_4bit_compute_dtype=torch.bfloat16,
+            bnb_4bit_compute_dtype=kwargs[dtype_key],
             bnb_4bit_use_double_quant=True,
         )
         try:
