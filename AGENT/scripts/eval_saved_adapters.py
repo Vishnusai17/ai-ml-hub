@@ -27,6 +27,8 @@ def _configure_cache_env() -> None:
             os.environ.setdefault("HF_HOME", str(candidate / "hf_home"))
             os.environ.setdefault("HF_HUB_CACHE", str(candidate / "hf_home" / "hub"))
             os.environ.setdefault("TMPDIR", str(candidate / "tmp"))
+            os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+            os.environ.setdefault("HF_HUB_ENABLE_HF_TRANSFER", "0")
             Path(os.environ["TMPDIR"]).mkdir(parents=True, exist_ok=True)
             return
 
@@ -208,6 +210,7 @@ def main() -> int:
     parser.add_argument("--k", type=int, default=4)
     parser.add_argument("--fault-prob", type=float, default=0.15)
     parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--use-4bit", action="store_true", help="Load base model in 4-bit NF4 via bitsandbytes")
     parser.add_argument("--out-json", default=None)
     args = parser.parse_args()
 
@@ -219,7 +222,7 @@ def main() -> int:
     import torch
     import transformers
     from peft import PeftModel
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
     first_cfg = json.loads((adapters[0][1] / "adapter_config.json").read_text(encoding="utf-8"))
     base_name = args.base_model or first_cfg.get("base_model_name_or_path") or "Qwen/Qwen2.5-3B-Instruct"
@@ -232,10 +235,21 @@ def main() -> int:
 
     ver_parts = tuple(int(p) for p in transformers.__version__.split(".")[:2] if p.isdigit())
     dtype_key = "dtype" if ver_parts >= (4, 56) else "torch_dtype"
-    kwargs: Dict[str, Any] = {"trust_remote_code": True, "low_cpu_mem_usage": True}
-    kwargs[dtype_key] = torch.bfloat16 if torch.cuda.is_available() else torch.float32
+    compute_dtype = torch.float32
     if torch.cuda.is_available():
-        kwargs["device_map"] = {"": 0} if torch.cuda.device_count() == 1 else "auto"
+        cc = torch.cuda.get_device_capability(0)
+        compute_dtype = torch.bfloat16 if cc[0] >= 8 else torch.float16
+    kwargs: Dict[str, Any] = {"trust_remote_code": True, "low_cpu_mem_usage": True}
+    kwargs[dtype_key] = compute_dtype
+    if torch.cuda.is_available():
+        kwargs["device_map"] = {"": 0}
+    if args.use_4bit:
+        kwargs["quantization_config"] = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_compute_dtype=compute_dtype,
+            bnb_4bit_use_double_quant=True,
+        )
 
     base = AutoModelForCausalLM.from_pretrained(base_name, **kwargs)
     first_name, first_path = adapters[0]
