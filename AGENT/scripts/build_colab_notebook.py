@@ -1113,13 +1113,22 @@ def evaluate_arm(arm_dir: str, num_tasks: int, k: int):
     }
 
 
-summary = {}
-if CONFIG.get("eval_sft_baseline", True):
+if "results_by_arm" not in globals() or not results_by_arm:
+    results_by_arm = {}
+    for _arm_name in ("episode_grpo", "turn_credit_grpo", "turn_pismith_nll"):
+        _final_dir = Path(CONFIG["output_dir"]) / _arm_name / "final_adapter"
+        if (_final_dir / "adapter_config.json").exists():
+            results_by_arm[_arm_name] = {"dir": str(_final_dir), "history": []}
+
+if "summary" not in globals() or not isinstance(summary, dict):
+    summary = {}
+if CONFIG.get("eval_sft_baseline", True) and "sft_baseline" not in summary:
     summary["sft_baseline"] = evaluate_arm(str(SFT_DIR), CONFIG["eval_tasks"], CONFIG["eval_k"])
     print("EVAL [sft_baseline]:", summary["sft_baseline"])
 for arm_name, info in results_by_arm.items():
-    summary[arm_name] = evaluate_arm(info["dir"], CONFIG["eval_tasks"], CONFIG["eval_k"])
-    print(f"EVAL [{arm_name}]:", summary[arm_name])
+    if arm_name not in summary:
+        summary[arm_name] = evaluate_arm(info["dir"], CONFIG["eval_tasks"], CONFIG["eval_k"])
+        print(f"EVAL [{arm_name}]:", summary[arm_name])
 
 out_summary = Path(CONFIG["output_dir"]) / "eval_summary.json"
 out_summary.write_text(json.dumps(summary, indent=2), encoding="utf-8")
