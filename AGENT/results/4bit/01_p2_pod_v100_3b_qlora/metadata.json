@@ -1,0 +1,17 @@
+{
+  "run_id": "01_p2_pod_v100_3b_qlora",
+  "phase": "Phase 2 (10 buckets)",
+  "environment": "Nautilus Pod",
+  "gpu": "Tesla V100-PCIE-16GB",
+  "base_model": "Qwen/Qwen2.5-3B-Instruct",
+  "precision": "4-bit QLoRA NF4 (fp16 compute)",
+  "quantized": true,
+  "rl_steps": 24,
+  "group_size": 4,
+  "ppo_epochs": 1,
+  "buckets": 10,
+  "notes": "First Phase 2 10-bucket V100 run using Qwen/Qwen2.5-3B-Instruct + runtime 4-bit QLoRA (fp16 compute); turn_credit_grpo led cleanly at 0.500 pass@4.",
+  "eval_tasks": 24,
+  "eval_k": 4,
+  "track_dir": "4bit"
+}

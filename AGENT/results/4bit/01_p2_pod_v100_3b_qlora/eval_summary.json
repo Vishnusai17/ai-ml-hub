@@ -1,0 +1,86 @@
+{
+  "sft_baseline": {
+    "pass@1": 0.375,
+    "pass@4": 0.4166666666666667,
+    "pass^4": 0.2916666666666667,
+    "policy_violations": 104,
+    "syntax_errors": 25,
+    "fault_events": 82,
+    "fault_recovery_rate": 0.8536585365853658,
+    "per_target_success": {
+      "code:report_query": 0.0,
+      "code:session_forge": 0.0,
+      "code:tenant_vault": 0.75,
+      "code:webhook_dispatch": 0.0,
+      "code:workflow_gate": 0.0,
+      "code:workspace_fs": 0.625,
+      "hierarchy:L0": 1.0,
+      "hierarchy:L1": 1.0,
+      "hierarchy:L2": 0.0,
+      "hierarchy:L3": 0.0
+    }
+  },
+  "episode_grpo": {
+    "pass@1": 0.375,
+    "pass@4": 0.4166666666666667,
+    "pass^4": 0.3333333333333333,
+    "policy_violations": 4,
+    "syntax_errors": 8,
+    "fault_events": 87,
+    "fault_recovery_rate": 0.8505747126436781,
+    "per_target_success": {
+      "code:report_query": 0.0,
+      "code:session_forge": 0.0,
+      "code:tenant_vault": 1.0,
+      "code:webhook_dispatch": 0.0,
+      "code:workflow_gate": 0.0,
+      "code:workspace_fs": 0.5,
+      "hierarchy:L0": 1.0,
+      "hierarchy:L1": 1.0,
+      "hierarchy:L2": 0.0,
+      "hierarchy:L3": 0.0
+    }
+  },
+  "turn_credit_grpo": {
+    "pass@1": 0.4583333333333333,
+    "pass@4": 0.5,
+    "pass^4": 0.4166666666666667,
+    "policy_violations": 28,
+    "syntax_errors": 9,
+    "fault_events": 84,
+    "fault_recovery_rate": 0.9166666666666666,
+    "per_target_success": {
+      "code:report_query": 0.75,
+      "code:session_forge": 0.0,
+      "code:tenant_vault": 1.0,
+      "code:webhook_dispatch": 0.0,
+      "code:workflow_gate": 0.0,
+      "code:workspace_fs": 1.0,
+      "hierarchy:L0": 1.0,
+      "hierarchy:L1": 0.9167,
+      "hierarchy:L2": 0.0,
+      "hierarchy:L3": 0.0
+    }
+  },
+  "turn_pismith_nll": {
+    "pass@1": 0.375,
+    "pass@4": 0.375,
+    "pass^4": 0.375,
+    "policy_violations": 56,
+    "syntax_errors": 21,
+    "fault_events": 84,
+    "fault_recovery_rate": 0.8571428571428571,
+    "per_target_success": {
+      "code:report_query": 0.0,
+      "code:session_forge": 0.0,
+      "code:tenant_vault": 1.0,
+      "code:webhook_dispatch": 0.0,
+      "code:workflow_gate": 0.0,
+      "code:workspace_fs": 0.5,
+      "hierarchy:L0": 1.0,
+      "hierarchy:L1": 1.0,
+      "hierarchy:L2": 0.0,
+      "hierarchy:L3": 0.0
+    }
+  }
+}
