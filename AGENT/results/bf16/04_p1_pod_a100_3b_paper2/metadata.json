@@ -1,0 +1,17 @@
+{
+  "run_id": "04_p1_pod_a100_3b_paper2",
+  "phase": "Phase 1 (7 buckets)",
+  "environment": "Nautilus Pod",
+  "gpu": "NVIDIA A100-PCIE-40GB",
+  "base_model": "Qwen/Qwen2.5-3B-Instruct",
+  "precision": "bf16 (unquantized)",
+  "quantized": false,
+  "rl_steps": 36,
+  "group_size": 6,
+  "ppo_epochs": 2,
+  "buckets": 7,
+  "notes": "Paper Run 2 (best Phase 1): 3-epoch SFT + depth-stratified credit; turn_credit_grpo hit 0.958 pass@4, 0.792 pass^4, 0 violations.",
+  "eval_tasks": 24,
+  "eval_k": 4,
+  "track_dir": "bf16"
+}

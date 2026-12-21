@@ -1,0 +1,20 @@
+{
+  "run_id": "03_p1_pod_a100_3b_paper1",
+  "phase": "Phase 1 (7 buckets)",
+  "environment": "Nautilus Pod",
+  "gpu": "NVIDIA A100-PCIE-40GB",
+  "base_model": "Qwen/Qwen2.5-3B-Instruct",
+  "precision": "bf16 (unquantized)",
+  "quantized": false,
+  "rl_steps": 36,
+  "group_size": 6,
+  "ppo_epochs": 2,
+  "buckets": 7,
+  "notes": "Paper Run 1 with softer SFT; turn_pismith_nll led overall (0.542 pass@1, 1.00 on L2).",
+  "eval_tasks": 24,
+  "eval_k": 4,
+  "extra_files": {
+    "detailed_eval_transcripts.json": "Second evaluation pass of Paper Run 1 adapters with sample transcripts (24 tasks); numbers differ slightly from eval_summary.json."
+  },
+  "track_dir": "bf16"
+}

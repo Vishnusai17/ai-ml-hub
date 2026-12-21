@@ -3,7 +3,8 @@
 *.safetensors
 *.bin
 *.pt
-aegis_quick/
+results/_archives/
+results/**/step_*/
 .aegis_bundle_sha256
 
 # Python / OS artifacts

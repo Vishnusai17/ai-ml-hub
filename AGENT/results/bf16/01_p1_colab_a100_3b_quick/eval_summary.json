@@ -1,0 +1,23 @@
+{
+  "episode_grpo": {
+    "pass@1": 0.0625,
+    "pass@4": 0.3125,
+    "pass^4": 0.0,
+    "policy_violations": 34,
+    "fault_recovery_rate": 0.8163265306122449
+  },
+  "turn_credit_grpo": {
+    "pass@1": 0.0,
+    "pass@4": 0.0625,
+    "pass^4": 0.0,
+    "policy_violations": 27,
+    "fault_recovery_rate": 0.7291666666666666
+  },
+  "turn_pismith_nll": {
+    "pass@1": 0.0,
+    "pass@4": 0.0,
+    "pass^4": 0.0,
+    "policy_violations": 0,
+    "fault_recovery_rate": 1.0
+  }
+}

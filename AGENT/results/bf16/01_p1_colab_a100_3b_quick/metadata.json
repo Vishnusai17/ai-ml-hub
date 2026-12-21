@@ -1,0 +1,18 @@
+{
+  "run_id": "01_p1_colab_a100_3b_quick",
+  "phase": "Phase 1 (7 buckets)",
+  "environment": "Google Colab",
+  "gpu": "NVIDIA A100-SXM4-40GB",
+  "base_model": "Qwen/Qwen2.5-3B-Instruct",
+  "precision": "bf16 (unquantized)",
+  "quantized": false,
+  "rl_steps": 24,
+  "group_size": 4,
+  "ppo_epochs": 1,
+  "buckets": 7,
+  "notes": "Early Colab quick run before Phase 1 token-cutoff, L2 credit, and 3-epoch SFT fixes.",
+  "eval_tasks": 16,
+  "eval_k": 4,
+  "has_sft_baseline": false,
+  "track_dir": "bf16"
+}

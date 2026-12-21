@@ -1,0 +1,20 @@
+{
+  "run_id": "02_p1_pod_a100_3b_fast",
+  "phase": "Phase 1 (7 buckets)",
+  "environment": "Nautilus Pod",
+  "gpu": "NVIDIA A100-PCIE-40GB",
+  "base_model": "Qwen/Qwen2.5-3B-Instruct",
+  "precision": "bf16 (unquantized)",
+  "quantized": false,
+  "rl_steps": 20,
+  "group_size": 4,
+  "ppo_epochs": 1,
+  "buckets": 7,
+  "notes": "First fast_hybrid A100 pod run (with saved LoRA adapters); motivated L2 and workflow_gate fixes.",
+  "eval_tasks": 16,
+  "eval_k": 4,
+  "extra_files": {
+    "detailed_eval_reeval.json": "Single-base-load re-evaluation of these adapters via scripts/eval_saved_adapters.py (per-target, 16 tasks)."
+  },
+  "track_dir": "bf16"
+}
