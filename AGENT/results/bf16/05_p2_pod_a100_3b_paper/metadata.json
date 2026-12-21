@@ -1,0 +1,18 @@
+{
+  "run_id": "05_p2_pod_a100_3b_paper",
+  "track_dir": "bf16",
+  "phase": "Phase 2 (10 buckets)",
+  "environment": "Nautilus Pod",
+  "gpu": "NVIDIA A100-PCIE-40GB",
+  "base_model": "Qwen/Qwen2.5-3B-Instruct",
+  "precision": "bf16 (unquantized)",
+  "quantized": false,
+  "rl_steps": 48,
+  "group_size": 6,
+  "ppo_epochs": 2,
+  "buckets": 10,
+  "eval_tasks": 24,
+  "eval_k": 4,
+  "has_sft_baseline": true,
+  "notes": "First Phase 2 unquantized BF16 run on A100-PCIE-40GB (Qwen/Qwen2.5-3B-Instruct, 48 steps, G=6, ppo_epochs=2, 3 SFT epochs, 10 buckets); turn_credit_grpo hit 0.667 pass@1 / 0.750 pass@4 / 0.667 pass^4 with L2=0.750 & L3=1.000 (vs 0.000/0.000 for episode_grpo), and turn_pismith_nll achieved 0 policy violations."
+}
