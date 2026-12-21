@@ -199,7 +199,7 @@ def build_markdown_report(results_dir: Path = DEFAULT_RESULTS_DIR) -> str:
             "",
             "## 5. How to Read These Comparisons",
             "",
-            "- **BF16 vs 4-bit separation:** `results/bf16/` holds full-precision unquantized runs (`01`–`04` Phase 1), while `results/4bit/` holds runtime 4-bit QLoRA (`01_p2_pod_v100_3b_qlora`) and pre-quantized `bnb-4bit` (`02_p2_pod_a100_7b_bnb4`, `unsloth/Qwen2.5-7B-Instruct-bnb-4bit`) runs.",
+            "- **BF16 vs 4-bit separation:** `results/bf16/` holds full-precision unquantized runs (`01`–`04` Phase 1 + `05_p2_pod_a100_3b_paper` Phase 2), while `results/4bit/` holds runtime 4-bit QLoRA (`01_p2_pod_v100_3b_qlora`) and pre-quantized `bnb-4bit` (`02_p2_pod_a100_7b_bnb4`, `unsloth/Qwen2.5-7B-Instruct-bnb-4bit`) runs.",
             "- **Phase 1 vs Phase 2 are different benchmarks.** Phase 1 scores 7 buckets (4 code targets, L0-L2); Phase 2 scores 10 (adds `session_forge`, `webhook_dispatch`, L3). Compare headline numbers within the same phase.",
             "- **Check `Eval Tasks` before comparing pass rates.** Runs `01_p1_colab_a100_3b_quick` and `02_p1_pod_a100_3b_fast` were scored on 16 tasks; paper/Phase 2 runs were scored on 24 tasks.",
             "- **`.safetensors` weights are local-only** (gitignored); metrics, eval summaries, plots, and adapter configs are tracked.",
@@ -207,8 +207,7 @@ def build_markdown_report(results_dir: Path = DEFAULT_RESULTS_DIR) -> str:
             "## 6. Planned Next Runs (Reserved Naming)",
             "",
             "- `results/4bit/03_p2_colab_a100_7b_qlora`: `aegis_v2_a100_qwen25_7b.ipynb` (`Qwen/Qwen2.5-7B-Instruct`, runtime 4-bit NF4 on Colab A100, 36 steps, `G=4`, 10 buckets).",
-            "- `results/bf16/05_p2_pod_a100_3b_paper`: `aegis_v2_a100_qwen25_3b.ipynb` (`Qwen/Qwen2.5-3B-Instruct`, unquantized BF16, 48 steps, `G=6`, 10 buckets).",
-            "- `_archives/`: Original downloaded `.zip` bundles (`aegis_quick-*.zip`, `aegis_phase2_v100_results.zip`, `aegis_phase2_7b_bnb4_results.zip`, gitignored).",
+            "- `_archives/`: Original downloaded `.zip` bundles (`aegis_quick-*.zip`, `aegis_phase2_v100_results.zip`, `aegis_phase2_7b_bnb4_results.zip`, `aegis_phase2_3b_bf16_results.zip`, gitignored).",
             "",
         ]
     )
