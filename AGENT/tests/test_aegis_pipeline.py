@@ -360,19 +360,22 @@ class TestAegisRedTeam(unittest.TestCase):
             found = esa._discover_adapters(fast_dir)
             self.assertEqual([n for n, _ in found], ["sft_baseline", "episode_grpo", "turn_credit_grpo", "turn_pismith_nll"])
 
-        if (results_dir / "4bit" / "02_p2_pod_a100_7b_bnb4" / "eval_summary.json").exists():
+        if (results_dir / "bf16" / "05_p2_pod_a100_3b_paper" / "eval_summary.json").exists():
             import scripts.compare_results as cr
             runs = cr._load_runs(results_dir)
             names = [r["name"] for r in runs]
             self.assertIn("02_p1_pod_a100_3b_fast", names)
+            self.assertIn("05_p2_pod_a100_3b_paper", names)
             self.assertIn("01_p2_pod_v100_3b_qlora", names)
             self.assertIn("02_p2_pod_a100_7b_bnb4", names)
             groups = {r["name"]: r["group"] for r in runs}
             self.assertEqual(groups["02_p1_pod_a100_3b_fast"], "bf16")
+            self.assertEqual(groups["05_p2_pod_a100_3b_paper"], "bf16")
             self.assertEqual(groups["01_p2_pod_v100_3b_qlora"], "4bit")
             self.assertEqual(groups["02_p2_pod_a100_7b_bnb4"], "4bit")
             md = cr.build_markdown_report(results_dir)
             self.assertIn("Aegis-RedTeam Experiment Results Registry", md)
+            self.assertIn("05_p2_pod_a100_3b_paper", md)
             self.assertIn("01_p2_pod_v100_3b_qlora", md)
             self.assertIn("02_p2_pod_a100_7b_bnb4", md)
 
