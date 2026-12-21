@@ -1,0 +1,18 @@
+{
+  "run_id": "02_p2_pod_a100_7b_bnb4",
+  "track_dir": "4bit",
+  "phase": "Phase 2 (10 buckets)",
+  "environment": "Nautilus Pod",
+  "gpu": "NVIDIA A100-SXM4-80GB",
+  "base_model": "unsloth/Qwen2.5-7B-Instruct-bnb-4bit",
+  "precision": "4-bit NF4 (bnb4, bf16 compute)",
+  "quantized": true,
+  "rl_steps": 36,
+  "group_size": 4,
+  "ppo_epochs": 2,
+  "buckets": 10,
+  "eval_tasks": 24,
+  "eval_k": 4,
+  "has_sft_baseline": true,
+  "notes": "First Phase 2 7B run on A100-SXM4-80GB using pre-quantized unsloth/Qwen2.5-7B-Instruct-bnb-4bit (36 steps, G=4, ppo_epochs=2, 10 buckets); turn_credit_grpo reached 0.708 pass@1 / 0.792 pass@4 / 0.542 pass^4 and turn_pismith_nll achieved 0 policy violations, both solving L0-L2 at 1.00 and L3 at 0.917."
+}
