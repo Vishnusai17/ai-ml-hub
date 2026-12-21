@@ -222,7 +222,7 @@ def main() -> int:
     import torch
     import transformers
     from peft import PeftModel
-    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+    from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
     first_cfg = json.loads((adapters[0][1] / "adapter_config.json").read_text(encoding="utf-8"))
     base_name = args.base_model or first_cfg.get("base_model_name_or_path") or "Qwen/Qwen2.5-3B-Instruct"
@@ -243,13 +243,16 @@ def main() -> int:
     kwargs[dtype_key] = compute_dtype
     if torch.cuda.is_available():
         kwargs["device_map"] = {"": 0}
-    if args.use_4bit:
-        kwargs["quantization_config"] = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_quant_type="nf4",
-            bnb_4bit_compute_dtype=compute_dtype,
-            bnb_4bit_use_double_quant=True,
-        )
+    if args.use_4bit or "bnb-4bit" in base_name.lower():
+        mcfg = AutoConfig.from_pretrained(base_name, trust_remote_code=True)
+        has_embedded_bnb = getattr(mcfg, "quantization_config", None) is not None
+        if not has_embedded_bnb or compute_dtype == torch.float16:
+            kwargs["quantization_config"] = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_compute_dtype=compute_dtype,
+                bnb_4bit_use_double_quant=True,
+            )
 
     base = AutoModelForCausalLM.from_pretrained(base_name, **kwargs)
     first_name, first_path = adapters[0]
