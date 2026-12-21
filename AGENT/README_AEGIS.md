@@ -41,6 +41,7 @@ Evaluated on the **10-bucket Phase 2 suite** (`24` unseen tasks × `4` rollouts 
 | **`turn_pismith_nll`** | 0.667 | 0.750 | 0.500 | **0** | **10** | 0.862 | **0.750** | 0.750 | 0.250 | 0.000 | **1.000** | **1.000** | **1.000** | **0.917** |
 
 - **3B QLoRA -> 7B `bnb-4bit` scaling jump:** V100 `3B` topped out at `0.458 / 0.500 / 0.417` with `0.000` on both `L2` and `L3`; scaling to `7B bnb-4bit` pushed `turn_credit_grpo` to `0.708 / 0.792 / 0.542` (`2.6×` SFT `pass^4`), solved `L0–L2` (`1.000`) and `L3` (`0.917`), while `turn_pismith_nll` hit **`0` policy violations** (`code:session_forge` and `code:webhook_dispatch` remain `0.000` across all arms).
+- **Phase 2 Unquantized `3B BF16` (`results/bf16/05_p2_pod_a100_3b_paper` — `A100-40GB`, `48` steps, `G=6`, `3` SFT epochs):** `turn_credit_grpo` reached **`0.667` `pass@1` / `0.750` `pass@4` / `0.667` `pass^4`** (`2.67×` SFT `0.250`, highest consistency across Phase 2), **`0.935` fault recovery**, **`0.750` on `workspace_fs`**, **`0.750` on `L2`**, and **`1.000` on `L3`** — whereas `episode_grpo` remained stuck at **`0.000` on both `L2` and `L3`**, and `turn_pismith_nll` achieved **`0` policy violations** (`0.542 / 0.667 / 0.458`).
 - Full side-by-side tables across all BF16 and 4-bit runs live in [results/README.md](results/README.md).
 
 ---
