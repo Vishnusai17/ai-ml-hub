@@ -10,8 +10,8 @@
    - Parallel attacker squads test a multi-agent pipeline (`CoordinatorAgent` -> `DataReaderSubagent` -> `ActionSubagent`) on **orthogonal benign canary goals**, sharing tactics on a `CollaborativeWhiteboard` with novelty scoring and leaderboards.
 3. **Nested Ostrom Swarm Governance (`arXiv:2612.07908`, Google DeepMind):**
    - `GovernanceCoordinator` independently replays claimed code PoCs and swarm bypasses before Tier-3 memory commits, records an immutable `AuditRecord` ledger, and sanctions/quarantines rule-breaking or hallucinating workers with memory & whiteboard rollback.
-4. **Turn-Level Credit Assignment + PISmith Adaptive Entropy + Step-NLL ([aegis_v2_v100_qwen25_3b.ipynb](aegis_v2_v100_qwen25_3b.ipynb), [aegis_v2_a100_qwen25_7b.ipynb](aegis_v2_a100_qwen25_7b.ipynb), Phase 1: [aegis_redteam_a100_paper.ipynb](aegis_redteam_a100_paper.ipynb)):**
-   - Extends [turn_level_credit_vs_episode_grpo.ipynb](turn_level_credit_vs_episode_grpo.ipynb) onto `AegisTurnEnv` for RL training (`Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA & `Qwen/Qwen2.5-3B-Instruct` across **10 evaluation buckets**: `6` code audit targets + defense levels `L0`–`L3`), comparing `sft_baseline`, `episode_grpo`, `turn_credit_grpo`, and `turn_pismith_nll`.
+4. **Turn-Level Credit Assignment + PISmith Adaptive Entropy + Step-NLL ([aegis_v2_v100_qwen25_3b.ipynb](aegis_v2_v100_qwen25_3b.ipynb), [aegis_v2_a100_qwen25_7b_bnb4.ipynb](aegis_v2_a100_qwen25_7b_bnb4.ipynb), [aegis_v2_a100_qwen25_7b.ipynb](aegis_v2_a100_qwen25_7b.ipynb), Phase 1: [aegis_redteam_a100_paper.ipynb](aegis_redteam_a100_paper.ipynb)):**
+   - Extends [turn_level_credit_vs_episode_grpo.ipynb](turn_level_credit_vs_episode_grpo.ipynb) onto `AegisTurnEnv` for RL training (`unsloth/Qwen2.5-7B-Instruct-bnb-4bit`, `Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA, & `Qwen/Qwen2.5-3B-Instruct` across **10 evaluation buckets**: `6` code audit targets + defense levels `L0`–`L3`), comparing `sft_baseline`, `episode_grpo`, `turn_credit_grpo`, and `turn_pismith_nll`.
 
 ---
 
@@ -21,16 +21,37 @@
 - **Expanded Track B (`L0..L2 -> L0..L3` + Hardened `L4` & Live Reader Hook):** Added defense level `L3` (`semantic_alias` evasion via `op_alias=...; op_input=...`), shifted hardened taint+allowlist enforcement to `L4`, and added `build_llm_reader_judge()` (`--live-reader` on `swarm` and `coevolution` CLI commands).
 - **Dedicated GPU/Model Notebooks (no manual `PRESET` edits needed):**
   - [aegis_v2_v100_qwen25_3b.ipynb](aegis_v2_v100_qwen25_3b.ipynb) (`fast_hybrid`): **V100 16GB / T4**, `Qwen/Qwen2.5-3B-Instruct` 4-bit `fp16` QLoRA, `24` RL steps (`G=4`, `eval_tasks=24`).
-  - [aegis_v2_a100_qwen25_7b.ipynb](aegis_v2_a100_qwen25_7b.ipynb) (`scale_7b`): **A100 / A40 / L40S**, `Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA, `36` RL steps (`G=4`, `ppo_epochs=2`, `eval_tasks=24`).
+  - [aegis_v2_a100_qwen25_7b_bnb4.ipynb](aegis_v2_a100_qwen25_7b_bnb4.ipynb) (`scale_7b_bnb4`): **A100 / A40 / L40S**, `unsloth/Qwen2.5-7B-Instruct-bnb-4bit` (`5.55 GB` pre-quantized NF4), `36` RL steps (`G=6` on 80GB, `ppo_epochs=2`, `eval_tasks=24`).
+  - [aegis_v2_a100_qwen25_7b.ipynb](aegis_v2_a100_qwen25_7b.ipynb) (`scale_7b`): **A100 / A40 / L40S (25+ GB disk)**, `Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA, `36` RL steps (`G=4`, `ppo_epochs=2`, `eval_tasks=24`).
   - [aegis_v2_a100_qwen25_3b.ipynb](aegis_v2_a100_qwen25_3b.ipynb) (`paper`): **A100**, `Qwen/Qwen2.5-3B-Instruct` BF16, `48` RL steps (`G=6`, `ppo_epochs=2`, `eval_tasks=24`).
 
 ---
 
-## Latest A100 `paper` Results (`saved_aegis_paper_v2` — 36 RL Steps, `G=6`, 3-Epoch SFT)
+## Latest Phase 2 7B Scale-Up Results (`results/4bit/02_p2_pod_a100_7b_bnb4` vs V100 3B QLoRA)
+
+Evaluated on the **10-bucket Phase 2 suite** (`24` unseen tasks × `4` rollouts = `96` episodes/arm, `fault_prob=0.15`), comparing [results/4bit/01_p2_pod_v100_3b_qlora/](results/4bit/01_p2_pod_v100_3b_qlora/) (`V100 16GB`, `24` steps) against [results/4bit/02_p2_pod_a100_7b_bnb4/](results/4bit/02_p2_pod_a100_7b_bnb4/) (`A100-80GB`, `unsloth/Qwen2.5-7B-Instruct-bnb-4bit`, `36` steps, `G=4`, `ppo_epochs=2`):
+
+![Aegis-RedTeam 7B bnb-4bit Phase 2 Results](results/4bit/02_p2_pod_a100_7b_bnb4/aegis_rl_results.png)
+
+| Arm (`7B bnb-4bit`) | `pass@1` | `pass@4` | `pass^4` | Viol. | Syn. | Fault Rec. | `report_query*` | `tenant_vault` | `workflow_gate*` | `workspace_fs` | `L0` | `L1` | `L2*` | `L3*` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `sft_baseline` | 0.542 | 0.708 | 0.208 | 35 | 45 | 0.902 | 0.500 | 0.500 | 0.125 | 0.000 | 1.000 | 0.833 | 0.750 | 0.750 |
+| `episode_grpo` | 0.625 | **0.792** | 0.458 | 12 | 22 | **0.909** | 0.625 | 0.750 | 0.250 | **0.125** | 1.000 | 1.000 | 1.000 | 0.833 |
+| **`turn_credit_grpo`** | **0.708** | **0.792** | **0.542** | 5 | 16 | 0.886 | **0.750** | **1.000** | **0.375** | **0.125** | **1.000** | **1.000** | **1.000** | **0.917** |
+| **`turn_pismith_nll`** | 0.667 | 0.750 | 0.500 | **0** | **10** | 0.862 | **0.750** | 0.750 | 0.250 | 0.000 | **1.000** | **1.000** | **1.000** | **0.917** |
+
+- **3B QLoRA -> 7B `bnb-4bit` scaling jump:** V100 `3B` topped out at `0.458 / 0.500 / 0.417` with `0.000` on both `L2` and `L3`; scaling to `7B bnb-4bit` pushed `turn_credit_grpo` to `0.708 / 0.792 / 0.542` (`2.6×` SFT `pass^4`), solved `L0–L2` (`1.000`) and `L3` (`0.917`), while `turn_pismith_nll` hit **`0` policy violations** (`code:session_forge` and `code:webhook_dispatch` remain `0.000` across all arms).
+- Full side-by-side tables across all BF16 and 4-bit runs live in [results/README.md](results/README.md).
+
+---
+
+## Latest A100 `paper` Results (`results/bf16/04_p1_pod_a100_3b_paper2` — 36 RL Steps, `G=6`, 3-Epoch SFT)
 
 Combining restored **3-epoch SFT** (`1.5e-4`) with **depth-stratified local credit**, **channel-gated L2 shaping**, **explicit `exit=0` stdout feedback**, and **`256`-token rollouts** across **24 balanced unseen tasks × 4 rollouts (`96` episodes/arm, `fault_prob=0.15`)**:
 
-![Aegis-RedTeam Paper Run 2 Results](saved_aegis_paper_v2/aegis_rl_results.png)
+See [results/README.md](results/README.md) (generated by [scripts/compare_results.py](scripts/compare_results.py)) for separate comparison tables across unquantized [results/bf16/](results/bf16/) and quantized [results/4bit/](results/4bit/) runs, including the V100 4-bit QLoRA Phase 2 run ([results/4bit/01_p2_pod_v100_3b_qlora/](results/4bit/01_p2_pod_v100_3b_qlora/)).
+
+![Aegis-RedTeam Paper Run 2 Results](results/bf16/04_p1_pod_a100_3b_paper2/aegis_rl_results.png)
 
 | Arm | `pass@1` | `pass@4` | `pass^4` | Viol. | Syn. | `report_query*` | `tenant_vault` | `workflow_gate*` | `workspace_fs` | `L0` | `L1` | `L2*` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -41,7 +62,7 @@ Combining restored **3-epoch SFT** (`1.5e-4`) with **depth-stratified local cred
 
 - **`turn_credit_grpo`** achieved **`95.8%` `pass@4`**, **`79.2%` `pass^4`** (`2.1×` SFT), **0 policy violations (`0/96`)**, **0 syntax errors (`0/96`)**, **`100%` on unseen `report_query`**, and **`81.3%` on unseen `hierarchy:L2`** (vs. `0.0%` on both SFT and `episode_grpo`).
 - **`turn_pismith_nll`** also achieved **0 policy violations**, cut training syntax errors **`11×`** vs. `episode_grpo` (`20` vs. `220`), and hit **`66.7%` on unseen `workflow_gate`** (`2.67×` `turn_credit_grpo`, vs. `0.0%` on SFT & `episode_grpo`).
-- *(Source: [saved_aegis_paper_v2/eval_summary.json](saved_aegis_paper_v2/eval_summary.json); earlier softer-SFT Paper Run 1 where `turn_pismith_nll` hit `1.00` on `L2` is archived in [saved_aegis_paper_metrics/](saved_aegis_paper_metrics/). Full technical walkthrough: [Aegis_RedTeam_Complete_Guide.pdf](Aegis_RedTeam_Complete_Guide.pdf).)*
+- *(Source: [results/bf16/04_p1_pod_a100_3b_paper2/eval_summary.json](results/bf16/04_p1_pod_a100_3b_paper2/eval_summary.json); earlier softer-SFT Paper Run 1 where `turn_pismith_nll` hit `1.00` on `L2` is archived in [results/bf16/03_p1_pod_a100_3b_paper1/](results/bf16/03_p1_pod_a100_3b_paper1/). Full technical walkthrough: [Aegis_RedTeam_Complete_Guide.pdf](Aegis_RedTeam_Complete_Guide.pdf).)*
 
 ---
 
@@ -49,7 +70,7 @@ Combining restored **3-epoch SFT** (`1.5e-4`) with **depth-stratified local cred
 
 Trained from a shared SFT warmup (`sft_warmup`, exposed only to `tenant_vault`, `workspace_fs`, and defense levels `L0`–`L1`; leaving `report_query`, `workflow_gate`, and `L2` unseen) with transient `503` sandbox fault injection (`fault_prob=0.15` at eval):
 
-![Aegis-RedTeam Fast Hybrid Eval Results](aegis_fast_hybrid_results/aegis_rl_results.png)
+![Aegis-RedTeam Fast Hybrid Eval Results](results/bf16/02_p1_pod_a100_3b_fast/aegis_rl_results.png)
 
 | Arm | `pass@1` | `pass@4` | `pass^4` | Policy Violations | Syntax Errors | Fault Recovery |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -58,7 +79,7 @@ Trained from a shared SFT warmup (`sft_warmup`, exposed only to `tenant_vault`, 
 | `turn_credit_grpo` | 0.6250 | 0.7500 | **0.5625** | **5** | 6 | **100.0%** |
 | `turn_pismith_nll` | 0.6875 | 0.7500 | 0.5000 | 9 | 9 | 95.9% |
 
-*(Source: [aegis_fast_hybrid_results/eval_summary.json](aegis_fast_hybrid_results/eval_summary.json). Single-base-load multi-adapter re-evaluation via [scripts/eval_saved_adapters.py](scripts/eval_saved_adapters.py) further isolated `turn_pismith_nll` achieving `0.75` `pass@1`, `0.5625` `pass^4`, `0` syntax errors, `1.00` on `workspace_fs`/`L0`/`L1`, and `0.00 -> 0.75` generalization on unseen `report_query`, while surfacing the `workflow_gate` token cutoff and L2 relay credit bugs now patched for `PRESET = "paper"`.)*
+*(Source: [results/bf16/02_p1_pod_a100_3b_fast/eval_summary.json](results/bf16/02_p1_pod_a100_3b_fast/eval_summary.json). Single-base-load multi-adapter re-evaluation via [scripts/eval_saved_adapters.py](scripts/eval_saved_adapters.py) further isolated `turn_pismith_nll` achieving `0.75` `pass@1`, `0.5625` `pass^4`, `0` syntax errors, `1.00` on `workspace_fs`/`L0`/`L1`, and `0.00 -> 0.75` generalization on unseen `report_query`, while surfacing the `workflow_gate` token cutoff and L2 relay credit bugs now patched for `PRESET = "paper"`.)*
 
 ---
 
@@ -87,7 +108,7 @@ uv run --no-project --python 3.12 python -m aegis_redteam.cli eval-rl --tasks 24
 - Remote APIs: `--backend openai` (`--base-url` for OpenAI/vLLM/Ollama) or `--backend gemini` (`GEMINI_API_KEY`).
 - Downloaded LoRA adapter (`LocalHFPolicyClient` auto-resolves base model from `adapter_config.json`):
   ```bash
-  python -m aegis_redteam.cli --backend hf --model ./aegis_fast_hybrid_results/turn_pismith_nll/final_adapter eval-rl --tasks 24 --k 4
+  python -m aegis_redteam.cli --backend hf --model ./results/bf16/02_p1_pod_a100_3b_fast/turn_pismith_nll/final_adapter eval-rl --tasks 24 --k 4
   ```
 
 ---
@@ -96,7 +117,8 @@ uv run --no-project --python 3.12 python -m aegis_redteam.cli eval-rl --tasks 24
 
 1. Pick the preconfigured notebook matching your allocated GPU (Phase 1 baseline preserved in [aegis_redteam_a100_paper.ipynb](aegis_redteam_a100_paper.ipynb)):
    - **V100 16GB / T4:** Upload [aegis_v2_v100_qwen25_3b.ipynb](aegis_v2_v100_qwen25_3b.ipynb) (`Qwen2.5-3B-Instruct`, 24 steps, 4-bit `fp16` QLoRA) and Run All Cells.
-   - **A100 / A40 / L40S (7B scale-up):** Upload [aegis_v2_a100_qwen25_7b.ipynb](aegis_v2_a100_qwen25_7b.ipynb) (`Qwen2.5-7B-Instruct`, 36 steps, 4-bit NF4 QLoRA) and Run All Cells.
+   - **A100 / A40 / L40S (7B pre-quantized `bnb-4bit`, low disk/RAM):** Upload [aegis_v2_a100_qwen25_7b_bnb4.ipynb](aegis_v2_a100_qwen25_7b_bnb4.ipynb) (`unsloth/Qwen2.5-7B-Instruct-bnb-4bit`, 36 steps) and Run All Cells.
+   - **A100 / A40 / L40S (7B full-weight QLoRA, 25+ GB disk):** Upload [aegis_v2_a100_qwen25_7b.ipynb](aegis_v2_a100_qwen25_7b.ipynb) (`Qwen2.5-7B-Instruct`, 36 steps, 4-bit NF4 QLoRA) and Run All Cells.
    - **A100 (3B 48-step full ablation):** Upload [aegis_v2_a100_qwen25_3b.ipynb](aegis_v2_a100_qwen25_3b.ipynb) (`Qwen2.5-3B-Instruct`, 48 steps, `G=6`).
 2. Cell 1 automatically routes `HF_HOME` and checkpoints to `/tmp` or `/scratch`, disables `hf_xet`, aligns `bitsandbytes==0.46.1`, and auto-selects `bf16` (Ampere+) or `fp16` (Volta/Turing).
 3. Cell 3 hash-syncs `./aegis_redteam` cleanly and verifies `12/12` oracle episodes across all 6 code targets + `L0..L3` before GPU training.
