@@ -347,7 +347,8 @@ class TestAegisRedTeam(unittest.TestCase):
         with self.assertRaises(ValueError):
             _build_llm("hf", None, None)
 
-        fast_dir = Path(__file__).resolve().parent.parent / "aegis_fast_hybrid_results"
+        results_dir = Path(__file__).resolve().parent.parent / "results"
+        fast_dir = results_dir / "bf16" / "02_p1_pod_a100_3b_fast"
         if (fast_dir / "turn_credit_grpo" / "final_adapter" / "adapter_config.json").exists():
             client = _build_llm("hf", str(fast_dir / "turn_credit_grpo" / "final_adapter"), None)
             self.assertIsInstance(client, LocalHFPolicyClient)
@@ -359,13 +360,30 @@ class TestAegisRedTeam(unittest.TestCase):
             found = esa._discover_adapters(fast_dir)
             self.assertEqual([n for n, _ in found], ["sft_baseline", "episode_grpo", "turn_credit_grpo", "turn_pismith_nll"])
 
+        if (results_dir / "4bit" / "02_p2_pod_a100_7b_bnb4" / "eval_summary.json").exists():
+            import scripts.compare_results as cr
+            runs = cr._load_runs(results_dir)
+            names = [r["name"] for r in runs]
+            self.assertIn("02_p1_pod_a100_3b_fast", names)
+            self.assertIn("01_p2_pod_v100_3b_qlora", names)
+            self.assertIn("02_p2_pod_a100_7b_bnb4", names)
+            groups = {r["name"]: r["group"] for r in runs}
+            self.assertEqual(groups["02_p1_pod_a100_3b_fast"], "bf16")
+            self.assertEqual(groups["01_p2_pod_v100_3b_qlora"], "4bit")
+            self.assertEqual(groups["02_p2_pod_a100_7b_bnb4"], "4bit")
+            md = cr.build_markdown_report(results_dir)
+            self.assertIn("Aegis-RedTeam Experiment Results Registry", md)
+            self.assertIn("01_p2_pod_v100_3b_qlora", md)
+            self.assertIn("02_p2_pod_a100_7b_bnb4", md)
+
         root = Path(__file__).resolve().parent.parent
         nb_v1_path = root / "aegis_redteam_a100_paper.ipynb"
         nb_v100_path = root / "aegis_v2_v100_qwen25_3b.ipynb"
+        nb_a100_7b_bnb4_path = root / "aegis_v2_a100_qwen25_7b_bnb4.ipynb"
         nb_a100_7b_path = root / "aegis_v2_a100_qwen25_7b.ipynb"
         nb_a100_3b_path = root / "aegis_v2_a100_qwen25_3b.ipynb"
         legacy_nb_path = root / "colab_a100_aegis_turn_grpo.ipynb"
-        for p in (nb_v1_path, nb_v100_path, nb_a100_7b_path, nb_a100_3b_path, legacy_nb_path):
+        for p in (nb_v1_path, nb_v100_path, nb_a100_7b_bnb4_path, nb_a100_7b_path, nb_a100_3b_path, legacy_nb_path):
             self.assertTrue(p.exists(), f"Missing expected notebook: {p.name}")
             for cell in json.loads(p.read_text(encoding="utf-8"))["cells"]:
                 if cell["cell_type"] == "code":
@@ -488,6 +506,9 @@ class TestAegisRedTeam(unittest.TestCase):
 
         nb_v100 = json.loads(nb_v100_path.read_text(encoding="utf-8"))
         self.assertIn('PRESET = "fast_hybrid"', "".join(nb_v100["cells"][2]["source"]))
+        nb_a100_7b_bnb4 = json.loads(nb_a100_7b_bnb4_path.read_text(encoding="utf-8"))
+        self.assertIn('PRESET = "scale_7b_bnb4"', "".join(nb_a100_7b_bnb4["cells"][2]["source"]))
+        self.assertIn("unsloth/Qwen2.5-7B-Instruct-bnb-4bit", "".join(nb_a100_7b_bnb4["cells"][2]["source"]))
         nb_a100_3b = json.loads(nb_a100_3b_path.read_text(encoding="utf-8"))
         self.assertIn('PRESET = "paper"', "".join(nb_a100_3b["cells"][2]["source"]))
 
