@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PKG_DIR = ROOT / "aegis_redteam"
 PRESET_OUT_MAP: Dict[str, Path] = {
     "fast_hybrid": ROOT / "aegis_v2_v100_qwen25_3b.ipynb",
+    "scale_7b_bnb4": ROOT / "aegis_v2_a100_qwen25_7b_bnb4.ipynb",
     "scale_7b": ROOT / "aegis_v2_a100_qwen25_7b.ipynb",
     "paper": ROOT / "aegis_v2_a100_qwen25_3b.ipynb",
     "t4_lite": ROOT / "aegis_v2_t4_qwen25_15b.ipynb",
@@ -84,7 +85,8 @@ This self-contained notebook (`PRESET = "{default_preset}"`) trains inside **`Ae
 
 ### Dedicated Phase 2 Notebook Files (`scripts/build_colab_notebook.py`)
 - `aegis_v2_v100_qwen25_3b.ipynb` (`fast_hybrid`): **V100 16GB / T4**, `Qwen/Qwen2.5-3B-Instruct` 4-bit `fp16` QLoRA, `24` RL steps (`G=4`, `eval_tasks=24`).
-- `aegis_v2_a100_qwen25_7b.ipynb` (`scale_7b`): **A100 / A40 / L40S**, `Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA, `36` RL steps (`G=4`, `ppo_epochs=2`, `eval_tasks=24`).
+- `aegis_v2_a100_qwen25_7b_bnb4.ipynb` (`scale_7b_bnb4`): **A100 / A40 / L40S**, `unsloth/Qwen2.5-7B-Instruct-bnb-4bit` (`5.55 GB` pre-quantized NF4), `36` RL steps (`G=6` on 80GB, `ppo_epochs=2`, `eval_tasks=24`).
+- `aegis_v2_a100_qwen25_7b.ipynb` (`scale_7b`): **A100 / A40 / L40S (25+ GB disk)**, `Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA, `36` RL steps (`G=4`, `ppo_epochs=2`, `eval_tasks=24`).
 - `aegis_v2_a100_qwen25_3b.ipynb` (`paper`): **A100**, `Qwen/Qwen2.5-3B-Instruct` BF16, `48` RL steps (`G=6`, `ppo_epochs=2`, `eval_tasks=24`).""",
         )
     )
@@ -110,8 +112,41 @@ except ImportError:
     IN_COLAB = False
 
 USE_GOOGLE_DRIVE = False  # Set True on Colab to persist checkpoints to Drive
+# Optional: point at a persistent volume (e.g. a PVC under /home or /data) to keep 7B weights out of /tmp
+AEGIS_CACHE_ROOT = os.environ.get("AEGIS_CACHE_ROOT", "")
+
+
+def pod_ram_gib():
+    # cgroup v2 then v1: (used_gib, limit_gib or None)
+    def _rd(p):
+        try:
+            return Path(p).read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+    used = _rd("/sys/fs/cgroup/memory.current") or _rd("/sys/fs/cgroup/memory/memory.usage_in_bytes")
+    lim = _rd("/sys/fs/cgroup/memory.max") or _rd("/sys/fs/cgroup/memory/memory.limit_in_bytes")
+    used_g = int(used) / (1024 ** 3) if used.isdigit() else 0.0
+    lim_g = int(lim) / (1024 ** 3) if (lim.isdigit() and int(lim) < 10 ** 15) else None
+    return used_g, lim_g
+
+
+def fs_type(p: Path) -> str:
+    # Filesystem type of the longest mount point containing p (tmpfs = RAM-backed, counts against pod memory)
+    best, best_t = "", "unknown"
+    try:
+        rp = str(Path(p).resolve())
+        for line in Path("/proc/mounts").read_text(encoding="utf-8").splitlines():
+            parts = line.split()
+            if len(parts) >= 3 and (rp == parts[1] or rp.startswith(parts[1].rstrip("/") + "/")) and len(parts[1]) >= len(best):
+                best, best_t = parts[1], parts[2]
+    except OSError:
+        pass
+    return best_t
+
 
 def _pick_cache_root() -> Path:
+    if AEGIS_CACHE_ROOT:
+        return Path(AEGIS_CACHE_ROOT)
     if IN_COLAB and USE_GOOGLE_DRIVE:
         if not Path("/content/drive/MyDrive").exists():
             drive.mount("/content/drive")
@@ -119,9 +154,15 @@ def _pick_cache_root() -> Path:
             return Path("/content/drive/MyDrive")
     if IN_COLAB and Path("/content").exists():
         return Path("/content")
+    _, _ram_lim = pod_ram_gib()
     for p, min_gb in ((Path("/scratch"), 20), (Path("/tmp"), 25)):
-        if p.exists() and os.access(p, os.W_OK) and shutil.disk_usage(p).free > min_gb * (1024 ** 3):
-            return p
+        if not (p.exists() and os.access(p, os.W_OK) and shutil.disk_usage(p).free > min_gb * (1024 ** 3)):
+            continue
+        if fs_type(p) == "tmpfs" and (_ram_lim is None or _ram_lim < min_gb + 48):
+            # RAM-backed /tmp: 15 GiB of 7B shards + model load would blow the pod memory limit
+            print(f"Skipping {p}: tmpfs (RAM-backed) with pod RAM limit {_ram_lim} GiB")
+            continue
+        return p
     return Path.home()
 
 SCRATCH_ROOT = _pick_cache_root()
@@ -226,7 +267,13 @@ print(
     f"GPU: {gpu_name} ({vram_gb:.1f} GiB, sm_{gpu_cc[0]}{gpu_cc[1]}) x{gpu_cnt} | dtype: {COMPUTE_DTYPE} | "
     f"PyTorch: {torch.__version__} | transformers: {transformers.__version__} | peft: {peft.__version__} | bnb: {BNB_VER} (4bit={BNB_READY})"
 )
-print(f"Cache: {CACHE_BASE} ({cache_free_gb:.1f} GiB free) | HF_HOME: {os.environ['HF_HOME']}")""",
+print(f"Cache: {CACHE_BASE} ({cache_free_gb:.1f} GiB free) | HF_HOME: {os.environ['HF_HOME']}")
+_ram_used, _ram_lim = pod_ram_gib()
+print(
+    f"Cache filesystem: {fs_type(CACHE_BASE)} | Pod RAM: {_ram_used:.1f} GiB used / "
+    f"{(f'{_ram_lim:.1f} GiB' if _ram_lim else 'no cgroup limit')} limit "
+    "(note: `GiB free` is the node disk; a k8s ephemeral-storage limit on /tmp is not visible here)"
+)""",
         )
     )
 
@@ -234,11 +281,14 @@ print(f"Cache: {CACHE_BASE} ({cache_free_gb:.1f} GiB free) | HF_HOME: {os.enviro
         _cell(
             "code",
             """# ==============================================================================
-# Cell 2: Experiment Presets ('scale_7b' | 'paper' | 'fast_hybrid' | 't4_lite')
+# Cell 2: Experiment Presets ('scale_7b_bnb4' | 'scale_7b' | 'paper' | 'fast_hybrid' | 't4_lite')
 # ==============================================================================
 PRESET = "__DEFAULT_PRESET__"  # Preconfigured for __TARGET_NB__
 
-if PRESET == "scale_7b":
+if PRESET == "scale_7b_bnb4":
+    MODEL_NAME = "unsloth/Qwen2.5-7B-Instruct-bnb-4bit"
+    USE_4BIT = True
+elif PRESET == "scale_7b":
     MODEL_NAME = "Qwen/Qwen2.5-7B-Instruct"
     USE_4BIT = True
     if not globals().get("BNB_READY", True) and vram_gb >= 36.0:
@@ -254,12 +304,13 @@ else:
 if 0.0 < vram_gb < 22.0:
     if globals().get("BNB_READY", False):
         USE_4BIT = True  # Use 4-bit QLoRA (+ fp32 LoRA/norm adapters) on 16GB V100/T4
-    if PRESET == "scale_7b":
+    if PRESET in ("scale_7b", "scale_7b_bnb4"):
         print(
             "WARNING: 16GB pre-Ampere/T4 GPU detected — 7B training is slow on 16GB (no native bf16). "
             "If time-limited, switch PRESET = 'fast_hybrid' (3B) or wait for an A100/A40/L40 pod."
         )
 
+_is_7b = PRESET in ("scale_7b", "scale_7b_bnb4")
 CONFIG = {
     "preset": PRESET,
     "seed": 42,
@@ -273,14 +324,14 @@ CONFIG = {
     "lora_alpha": 32,
     "lora_dropout": 0.05,
     "sft_num_examples": 24,
-    "sft_epochs": 2 if PRESET == "scale_7b" else 3,
-    "sft_lr": 1.2e-4 if PRESET == "scale_7b" else 1.5e-4,
-    "rl_steps": 48 if PRESET == "paper" else (36 if PRESET == "scale_7b" else (24 if PRESET == "fast_hybrid" else 12)),
+    "sft_epochs": 2 if _is_7b else 3,
+    "sft_lr": 1.2e-4 if _is_7b else 1.5e-4,
+    "rl_steps": 48 if PRESET == "paper" else (36 if _is_7b else (24 if PRESET == "fast_hybrid" else 12)),
     "tasks_per_step": 2,
-    "group_size": 6 if PRESET == "paper" else 4,
-    "ppo_epochs": 2 if PRESET in ("paper", "scale_7b") else 1,
+    "group_size": 6 if (PRESET == "paper" or (PRESET == "scale_7b_bnb4" and vram_gb >= 64.0)) else 4,
+    "ppo_epochs": 2 if (PRESET == "paper" or _is_7b) else 1,
     "clip_eps": 0.2,
-    "rl_lr": 1.5e-5 if PRESET == "scale_7b" else 2.0e-5,
+    "rl_lr": 1.5e-5 if _is_7b else 2.0e-5,
     "kl_beta": 0.015,
     "dr_grpo_normalizer": 768.0,
     "alpha_turn": 0.75,
@@ -288,9 +339,9 @@ CONFIG = {
     "pismith_entropy_base": 0.004,
     "pismith_entropy_max": 0.015,
     "save_every": 12,
-    "eval_tasks": 24 if PRESET in ("paper", "scale_7b", "fast_hybrid") else 16,
+    "eval_tasks": 24 if (PRESET in ("paper", "fast_hybrid") or _is_7b) else 16,
     "eval_k": 4,
-    "eval_batch_size": 4 if (0.0 < vram_gb < 22.0) else (8 if PRESET == "scale_7b" else 16),
+    "eval_batch_size": 4 if (0.0 < vram_gb < 22.0) else (12 if (PRESET == "scale_7b_bnb4" and vram_gb >= 64.0) else (8 if _is_7b else 16)),
     "eval_sft_baseline": True,
     "run_pismith_nll_arm": True,
 }
@@ -594,9 +645,45 @@ def ensure_model_cached(model_id: str) -> None:
     os.environ["HF_HUB_DISABLE_XET"] = "1"
     if hasattr(_hf_c, "HF_HUB_DISABLE_XET"):
         _hf_c.HF_HUB_DISABLE_XET = True
-    print(f"Downloading/verifying model shards via HTTP (max_workers=2): {model_id}")
-    snapshot_download(model_id, max_workers=2)
+    # Preflight: RAM-backed caches hold the shards in pod memory; fail loudly instead of an OOM pod restart
+    _need = 6.0 if "bnb-4bit" in model_id.lower() else (16.0 if "7b" in model_id.lower() else 7.0)
+    _used, _lim = pod_ram_gib()
+    if fs_type(CACHE_BASE) == "tmpfs" and _lim is not None and (_lim - _used) < _need + 20.0:
+        raise RuntimeError(
+            f"{CACHE_BASE} is tmpfs (RAM-backed): {_need:.0f} GiB of shards + model load needs ~{_need + 20:.0f} GiB, "
+            f"pod has {_lim - _used:.1f} GiB left. Set os.environ['AEGIS_CACHE_ROOT'] to a persistent volume in Cell 1."
+        )
+    log_mem(f"before download of {model_id}")
+    print(f"Downloading/verifying model shards via HTTP (max_workers=1): {model_id}", flush=True)
+    snapshot_download(model_id, max_workers=1)
+    # Drop clean page cache for downloaded blobs so 16 GiB container cgroup stays cool before from_pretrained
+    if hasattr(os, "posix_fadvise") and hasattr(os, "POSIX_FADV_DONTNEED"):
+        for _f in Path(os.environ["HF_HOME"]).rglob("*"):
+            if _f.is_file():
+                try:
+                    _fd = os.open(_f, os.O_RDONLY)
+                    try:
+                        os.posix_fadvise(_fd, 0, 0, os.POSIX_FADV_DONTNEED)
+                    finally:
+                        os.close(_fd)
+                except OSError:
+                    pass
     _SNAPSHOT_DONE.add(model_id)
+    release_host_memory()
+    log_mem("after download")
+
+
+def log_mem(tag: str) -> None:
+    _u, _l = pod_ram_gib()
+    _v = torch.cuda.memory_allocated(0) / (1024 ** 3) if torch.cuda.is_available() else 0.0
+    # Size of our own cache dir (HF blobs + outputs); symlinks skipped so HF snapshots aren't double-counted.
+    # shutil.disk_usage would report the whole shared node disk, not what counts toward the pod's limit.
+    _c = sum(f.stat().st_size for f in CACHE_BASE.rglob("*") if f.is_file() and not f.is_symlink())
+    print(
+        f"[mem] {tag}: pod RAM {_u:.1f}/{(f'{_l:.0f}' if _l else '?')} GiB | VRAM {_v:.1f} GiB | "
+        f"cache dir {_c / (1024 ** 3):.1f} GiB",
+        flush=True,
+    )
 
 
 def load_base_model():
@@ -632,22 +719,34 @@ def load_base_model():
             _tf_iu._bitsandbytes_available = True
             if hasattr(_tf_iu, "_bitsandbytes_version"):
                 _tf_iu._bitsandbytes_version = _bnb_md.version("bitsandbytes")
-        kwargs["quantization_config"] = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_quant_type="nf4",
-            bnb_4bit_compute_dtype=kwargs[dtype_key],
-            bnb_4bit_use_double_quant=True,
+        from transformers import AutoConfig
+        _mcfg = AutoConfig.from_pretrained(
+            CONFIG["model_name"],
+            trust_remote_code=True,
+            local_files_only=(CONFIG["model_name"] in _SNAPSHOT_DONE),
         )
+        _has_embedded_bnb = getattr(_mcfg, "quantization_config", None) is not None
+        if not _has_embedded_bnb or kwargs[dtype_key] == torch.float16:
+            kwargs["quantization_config"] = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_compute_dtype=kwargs[dtype_key],
+                bnb_4bit_use_double_quant=True,
+            )
         try:
-            return AutoModelForCausalLM.from_pretrained(CONFIG["model_name"], **kwargs)
+            _loaded = AutoModelForCausalLM.from_pretrained(CONFIG["model_name"], **kwargs)
+            log_mem("after load_base_model")
+            return _loaded
         except ImportError as exc:
-            if vram_gb >= 36.0:
+            if vram_gb >= 36.0 and not _has_embedded_bnb:
                 print(f"4-bit load failed ({exc}); falling back to native BF16 on A100.")
                 kwargs.pop("quantization_config", None)
                 CONFIG["use_4bit"] = False
             else:
                 raise
-    return AutoModelForCausalLM.from_pretrained(CONFIG["model_name"], **kwargs)
+    _loaded = AutoModelForCausalLM.from_pretrained(CONFIG["model_name"], **kwargs)
+    log_mem("after load_base_model")
+    return _loaded
 
 
 def enable_grad_ckpt_if_needed(model):
@@ -691,8 +790,10 @@ if not (SFT_DIR / "adapter_config.json").exists():
     print(f"Running shared SFT warmup ({CONFIG['sft_num_examples']} traces)...")
     t0 = time.time()
     base = load_base_model()
+    log_mem("after base model load")
     if getattr(base, "is_loaded_in_4bit", False):
         base = prepare_model_for_kbit_training(base, use_gradient_checkpointing=False)
+        log_mem("after prepare_model_for_kbit_training")
     lora_cfg = LoraConfig(
         r=CONFIG["lora_r"],
         lora_alpha=CONFIG["lora_alpha"],
@@ -707,6 +808,7 @@ if not (SFT_DIR / "adapter_config.json").exists():
                 p.data = p.data.float()
     enable_grad_ckpt_if_needed(sft_model)
     sft_data = build_sft_examples(CONFIG["sft_num_examples"])
+    log_mem("SFT start")
     opt = torch.optim.AdamW([p for p in sft_model.parameters() if p.requires_grad], lr=CONFIG["sft_lr"])
     dev = next(sft_model.parameters()).device
     sft_model.train()
