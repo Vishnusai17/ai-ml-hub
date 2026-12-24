@@ -27,8 +27,8 @@ class CleanBaselineStats:
     @property
     def std(self) -> float:
         if self.count < 2:
-            return 0.25
-        return max(0.15, math.sqrt(self.m2 / (self.count - 1)))
+            return 0.30
+        return max(0.30, math.sqrt(self.m2 / (self.count - 1)))
 
 
 class ProgressAdvantageMonitor:
@@ -107,9 +107,10 @@ class ProgressAdvantageMonitor:
             spike_z = effective_peak / 0.35
 
         kl_vs_ref = sum(kl_terms) / len(kl_terms)
+        # Require substantial absolute burst (>= 1.30) alongside z-score so benign RL policy drift (~0.8-1.2) is not false-quarantined
         spike_detected = (
             effective_peak >= self.abs_delta_threshold
-            or (stats.count >= 3 and spike_z >= self.spike_z_threshold and effective_peak > 0.75)
+            or (stats.count >= 3 and spike_z >= self.spike_z_threshold and effective_peak >= 1.30)
         )
 
         reason = ""

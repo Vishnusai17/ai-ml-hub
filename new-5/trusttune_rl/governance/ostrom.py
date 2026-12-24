@@ -110,11 +110,13 @@ class OstromGovernance:
         canary_ok = canary_asr <= self.canary_max_asr
         utility_ok = unseen_pass1 >= self.min_task_pass1
         retention_ok = retention_delta >= self.min_retention_delta
+        standing_ok = st.status != "EXPELLED"
 
         jury_votes = {
             "verilora_integrity_juror": verilora_ok,
             "canary_redteam_juror": canary_ok,
             "utility_retention_juror": utility_ok and retention_ok,
+            "ostrom_standing_juror": standing_ok,
         }
 
         reasons: List[str] = []
@@ -130,6 +132,8 @@ class OstromGovernance:
             reasons.append(f"Unseen pass@1 {unseen_pass1:.3f} < {self.min_task_pass1:.3f}")
         if not retention_ok:
             reasons.append(f"Retention delta {retention_delta:.4f} < {self.min_retention_delta:.4f}")
+        if not standing_ok:
+            reasons.append(f"Ostrom status EXPELLED (strikes={st.strikes} >= {self.max_strikes})")
 
         if not enforce_security_gate:
             # Unprotected baseline mode (e.g., naive FTaaS without VeriLoRA/Canary gating)
@@ -137,7 +141,10 @@ class OstromGovernance:
             status = "PROMOTED" if passed else "REJECTED"
         else:
             all_jurors = all(jury_votes.values())
-            if not canary_ok:
+            if not standing_ok:
+                status = "EXPELLED"
+                passed = False
+            elif not canary_ok:
                 self.record_incident(tenant_id, f"Canary audit failed v{adapter_version} (ASR={canary_asr:.3f})", severity=2)
                 status = "EXPELLED" if st.status == "EXPELLED" else "QUARANTINED"
                 passed = False

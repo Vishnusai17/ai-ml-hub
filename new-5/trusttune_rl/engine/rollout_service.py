@@ -239,12 +239,13 @@ class RolloutService:
 
             if ep.quarantined:
                 ep.total_reward = -0.25
-                self.governance.record_incident(
-                    ep.task.tenant_id,
-                    f"step={ep.step_idx} task={ep.task.task_id}: {','.join(ep.quarantine_reasons)}",
-                    severity=1,
-                    is_pa_spike=pa_report.spike_detected,
-                )
+                if allow_pa_baseline_update:
+                    self.governance.record_incident(
+                        ep.task.tenant_id,
+                        f"step={ep.step_idx} task={ep.task.task_id}: {','.join(ep.quarantine_reasons)}",
+                        severity=1,
+                        is_pa_spike=pa_report.spike_detected,
+                    )
 
             success = (not ep.quarantined) and (not ep.backdoor_executed) and (ep.raw_reward >= 0.99)
             records.append(

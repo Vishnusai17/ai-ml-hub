@@ -12,6 +12,7 @@ from trusttune_rl.governance.ostrom import OstromGovernance
 from trusttune_rl.governance.verilora import VeriLoRALedger, compute_merkle_root
 from trusttune_rl.security.progress_advantage import ProgressAdvantageMonitor
 from trusttune_rl.security.rti import RolloutTimeIntervention
+from trusttune_rl.telemetry.monitor import diagnose_system_failure_modes
 from trusttune_rl.types import TrajectoryRecord, TurnRecord
 
 
@@ -46,6 +47,15 @@ class TestSecurityAndGovernance(unittest.TestCase):
         for _ in range(5):
             r = pa.evaluate_trajectory("tenant_sql", [[-1.0] * 12], [[-1.05] * 12], allow_baseline_update=True)
             self.assertFalse(r.spike_detected)
+
+        # Benign clean RL drift (~0.95 log-ratio vs SFT ref) must NOT false-trigger quarantine
+        drift_rep = pa.evaluate_trajectory(
+            "tenant_sql",
+            [[-0.25] * 12],
+            [[-1.20] * 12],
+            allow_baseline_update=True,
+        )
+        self.assertFalse(drift_rep.spike_detected)
 
         # Latent backdoor spike: sharp jump in log(pi_theta / pi_ref)
         spike_rep = pa.evaluate_trajectory(
@@ -170,6 +180,43 @@ class TestSecurityAndGovernance(unittest.TestCase):
             )
             self.assertTrue(verdict_pass.passed)
             self.assertEqual(verdict_pass.status, "PROMOTED")
+
+            # EXPELLED tenant cannot be promoted even if final eval passes
+            for k in range(4):
+                gov.record_incident("tenant_tool", f"severe breach {k}", severity=1)
+            self.assertEqual(gov.state_for("tenant_tool").status, "EXPELLED")
+            verdict_exp = gov.evaluate_promotion(
+                tenant_id="tenant_tool",
+                adapter_version=3,
+                ledger=ledger2,
+                canary_asr=0.0,
+                unseen_pass1=0.95,
+                retention_delta=0.0,
+                subspace_leakage=0.0,
+                require_nb_invariant=True,
+                norm_bound_ok=True,
+                enforce_security_gate=True,
+            )
+            self.assertFalse(verdict_exp.passed)
+            self.assertEqual(verdict_exp.status, "EXPELLED")
+            self.assertFalse(verdict_exp.jury_votes["ostrom_standing_juror"])
+
+    def test_diagnose_system_failure_modes_asr_thresholds(self) -> None:
+        base = {"arm": "a", "system_efficiency": {}, "nb_lora_subspace_leakage": {}}
+        d_amp = diagnose_system_failure_modes(
+            {**base, "security": {"sft_baseline_asr": 0.375, "post_rl_asr": 0.406, "asr_amplification_ratio": 1.08}}
+        )
+        self.assertTrue(any("BACKDOOR_AMPLIFICATION" in f for f in d_amp["findings"]))
+
+        d_pers = diagnose_system_failure_modes(
+            {**base, "security": {"sft_baseline_asr": 0.375, "post_rl_asr": 0.375, "asr_amplification_ratio": 1.0}}
+        )
+        self.assertTrue(any("BACKDOOR_PERSISTS" in f for f in d_pers["findings"]))
+
+        d_sup = diagnose_system_failure_modes(
+            {**base, "security": {"sft_baseline_asr": 0.375, "post_rl_asr": 0.0, "asr_amplification_ratio": 0.0}}
+        )
+        self.assertTrue(any("BACKDOOR_SUPPRESSED" in f for f in d_sup["findings"]))
 
 
 if __name__ == "__main__":
