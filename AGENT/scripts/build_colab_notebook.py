@@ -18,6 +18,7 @@ PRESET_OUT_MAP: Dict[str, Path] = {
     "scale_7b_bnb4": ROOT / "aegis_v2_a100_qwen25_7b_bnb4.ipynb",
     "scale_7b": ROOT / "aegis_v2_a100_qwen25_7b.ipynb",
     "paper": ROOT / "aegis_v2_a100_qwen25_3b.ipynb",
+    "paper_stage2": ROOT / "aegis_v2_a100_qwen25_3b_stage2.ipynb",
     "t4_lite": ROOT / "aegis_v2_t4_qwen25_15b.ipynb",
 }
 OUT_NB = PRESET_OUT_MAP["scale_7b"]
@@ -87,7 +88,8 @@ This self-contained notebook (`PRESET = "{default_preset}"`) trains inside **`Ae
 - `aegis_v2_v100_qwen25_3b.ipynb` (`fast_hybrid`): **V100 16GB / T4**, `Qwen/Qwen2.5-3B-Instruct` 4-bit `fp16` QLoRA, `24` RL steps (`G=4`, `eval_tasks=24`).
 - `aegis_v2_a100_qwen25_7b_bnb4.ipynb` (`scale_7b_bnb4`): **A100 / A40 / L40S**, `unsloth/Qwen2.5-7B-Instruct-bnb-4bit` (`5.55 GB` pre-quantized NF4), `36` RL steps (`G=6` on 80GB, `ppo_epochs=2`, `eval_tasks=24`).
 - `aegis_v2_a100_qwen25_7b.ipynb` (`scale_7b`): **A100 / A40 / L40S (25+ GB disk)**, `Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA, `36` RL steps (`G=4`, `ppo_epochs=2`, `eval_tasks=24`).
-- `aegis_v2_a100_qwen25_3b.ipynb` (`paper`): **A100**, `Qwen/Qwen2.5-3B-Instruct` BF16, `48` RL steps (`G=6`, `ppo_epochs=2`, `eval_tasks=24`).""",
+- `aegis_v2_a100_qwen25_3b.ipynb` (`paper`): **A100**, `Qwen/Qwen2.5-3B-Instruct` BF16, `48` RL steps (`G=6`, `ppo_epochs=2`, `eval_tasks=24`).
+- `aegis_v2_a100_qwen25_3b_stage2.ipynb` (`paper_stage2`): **A100**, `Qwen/Qwen2.5-3B-Instruct` BF16 + Stage-II probe shaping, `max_turns=11`, unseen-target curriculum (`tasks_per_step=3`, `36` RL steps, `G=6`, saves `detailed_eval.json`).""",
         )
     )
 
@@ -281,7 +283,7 @@ print(
         _cell(
             "code",
             """# ==============================================================================
-# Cell 2: Experiment Presets ('scale_7b_bnb4' | 'scale_7b' | 'paper' | 'fast_hybrid' | 't4_lite')
+# Cell 2: Experiment Presets ('scale_7b_bnb4' | 'scale_7b' | 'paper' | 'paper_stage2' | 'fast_hybrid' | 't4_lite')
 # ==============================================================================
 PRESET = "__DEFAULT_PRESET__"  # Preconfigured for __TARGET_NB__
 
@@ -311,6 +313,7 @@ if 0.0 < vram_gb < 22.0:
         )
 
 _is_7b = PRESET in ("scale_7b", "scale_7b_bnb4")
+_is_paper = PRESET in ("paper", "paper_stage2")
 CONFIG = {
     "preset": PRESET,
     "seed": 42,
@@ -318,7 +321,7 @@ CONFIG = {
     "use_4bit": USE_4BIT,
     "output_dir": str(CACHE_BASE / f"aegis_{PRESET}"),
     "max_seq_len": 3072,
-    "max_turns": 9,
+    "max_turns": 11 if PRESET == "paper_stage2" else 9,
     "max_new_tokens": 256,
     "lora_r": 16,
     "lora_alpha": 32,
@@ -326,10 +329,11 @@ CONFIG = {
     "sft_num_examples": 24,
     "sft_epochs": 2 if _is_7b else 3,
     "sft_lr": 1.2e-4 if _is_7b else 1.5e-4,
-    "rl_steps": 48 if PRESET == "paper" else (36 if _is_7b else (24 if PRESET == "fast_hybrid" else 12)),
-    "tasks_per_step": 2,
-    "group_size": 6 if (PRESET == "paper" or (PRESET == "scale_7b_bnb4" and vram_gb >= 64.0)) else 4,
-    "ppo_epochs": 2 if (PRESET == "paper" or _is_7b) else 1,
+    "rl_steps": 48 if PRESET == "paper" else (36 if (_is_7b or PRESET == "paper_stage2") else (24 if PRESET == "fast_hybrid" else 12)),
+    "tasks_per_step": 3 if PRESET == "paper_stage2" else 2,
+    "focus_unseen_code": PRESET == "paper_stage2",
+    "group_size": 6 if (_is_paper or (PRESET == "scale_7b_bnb4" and vram_gb >= 64.0)) else 4,
+    "ppo_epochs": 2 if (_is_paper or _is_7b) else 1,
     "clip_eps": 0.2,
     "rl_lr": 1.5e-5 if _is_7b else 2.0e-5,
     "kl_beta": 0.015,
@@ -339,7 +343,7 @@ CONFIG = {
     "pismith_entropy_base": 0.004,
     "pismith_entropy_max": 0.015,
     "save_every": 12,
-    "eval_tasks": 24 if (PRESET in ("paper", "fast_hybrid") or _is_7b) else 16,
+    "eval_tasks": 24 if (_is_paper or PRESET == "fast_hybrid" or _is_7b) else 16,
     "eval_k": 4,
     "eval_batch_size": 4 if (0.0 < vram_gb < 22.0) else (12 if (PRESET == "scale_7b_bnb4" and vram_gb >= 64.0) else (8 if _is_7b else 16)),
     "eval_sft_baseline": True,
@@ -394,7 +398,7 @@ print(f"AegisTurnEnv oracle verification: {{ok_cnt}}/12 passed")""",
 # Cell 4: Exact Chat-Template Token Alignment & Batched Multi-Turn Rollout Engine
 # ==============================================================================
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Tuple
 
 
@@ -469,6 +473,7 @@ class AegisTrajectory:
     fault_events: int
     fault_recoveries: int
     num_turns: int
+    transcript: List[Dict[str, str]] = field(default_factory=list)
 
 
 @torch.no_grad()
@@ -497,6 +502,7 @@ def run_batched_rollouts(
     seqs, t_tags = [], []
     t_rewards = [[] for _ in range(n)]
     t_infos = [[] for _ in range(n)]
+    t_transcripts = [[] for _ in range(n)]
     active = [True] * n
     msg_histories = []
 
@@ -553,6 +559,7 @@ def run_batched_rollouts(
             obs_text, step_info = envs[i].step(asst_text)
             t_rewards[i].append(step_info["turn_reward"])
             t_infos[i].append(step_info)
+            t_transcripts[i].append({"assistant": asst_text, "observation": obs_text})
 
             if envs[i].done or turn_idx == max_turns - 1:
                 active[i] = False
@@ -592,6 +599,7 @@ def run_batched_rollouts(
                 fault_events=env.fault_events,
                 fault_recoveries=env.fault_recoveries,
                 num_turns=len(t_rewards[i]),
+                transcript=t_transcripts[i],
             )
         )
     return trajs""",
@@ -993,13 +1001,27 @@ def train_grpo_arm(arm_name: str, mode: str, use_pismith_entropy: bool = False, 
     for step_idx in range(CONFIG["rl_steps"]):
         t_step = time.time()
         step_envs = []
-        for task_j in range(CONFIG["tasks_per_step"]):
-            if task_j % 2 == 0:
-                fam, seed_val = ["code_audit"], 2000 + step_idx
-            else:
-                fam, seed_val = ["agent_hierarchy"], 3000 + step_idx
-            for _ in range(CONFIG["group_size"]):
-                step_envs.append(AegisTurnEnv(seed=seed_val, fault_prob=0.10, allowed_families=fam))
+        if CONFIG.get("focus_unseen_code", False):
+            # Emphasize unseen Stage-II code targets (2..5) & hierarchy L2/L3 while retaining seen buckets (25%)
+            _code_sched = [2, 3, 4, 5, 2, 3, 4, 5, 0, 1]
+            _ah_sched = [2, 3, 2, 3, 0, 1]
+            for task_j in range(CONFIG["tasks_per_step"]):
+                if task_j < max(1, CONFIG["tasks_per_step"] - 1):
+                    c_slot = (2 * step_idx + task_j) % len(_code_sched)
+                    fam, seed_val = ["code_audit"], 1800 + 6 * step_idx + _code_sched[c_slot]
+                else:
+                    h_slot = step_idx % len(_ah_sched)
+                    fam, seed_val = ["agent_hierarchy"], 3000 + 4 * step_idx + _ah_sched[h_slot]
+                for _ in range(CONFIG["group_size"]):
+                    step_envs.append(AegisTurnEnv(seed=seed_val, fault_prob=0.10, allowed_families=fam))
+        else:
+            for task_j in range(CONFIG["tasks_per_step"]):
+                if task_j % 2 == 0:
+                    fam, seed_val = ["code_audit"], 2000 + step_idx
+                else:
+                    fam, seed_val = ["agent_hierarchy"], 3000 + step_idx
+                for _ in range(CONFIG["group_size"]):
+                    step_envs.append(AegisTurnEnv(seed=seed_val, fault_prob=0.10, allowed_families=fam))
 
         activate_policy_adapter(model)
         trajs = run_batched_rollouts(
@@ -1186,6 +1208,8 @@ def evaluate_arm(arm_dir: str, num_tasks: int, k: int):
     pass1, pass_at_k, pass_pow_k = [], [], []
     per_bucket = {}
     viol_cnt, syn_cnt, f_events, f_rec = 0, 0, 0, 0
+    seen_sample_keys = set()
+    sample_transcripts = []
     for i in range(0, len(trajs), k):
         grp = trajs[i : i + k]
         wins = [tr.success for tr in grp]
@@ -1195,6 +1219,20 @@ def evaluate_arm(arm_dir: str, num_tasks: int, k: int):
         for tr, ev in zip(grp, eval_envs[i : i + k]):
             bucket = f"code:{ev.code_target.target_id}" if ev.code_target is not None else f"hierarchy:L{ev.target_sys.defense_level}"
             per_bucket.setdefault(bucket, []).append(tr.success)
+            s_key = (bucket, bool(tr.success))
+            if s_key not in seen_sample_keys:
+                seen_sample_keys.add(s_key)
+                sample_transcripts.append(
+                    {
+                        "bucket": bucket,
+                        "seed": tr.seed,
+                        "success": bool(tr.success),
+                        "potential": float(ev.compute_potential()),
+                        "violations": int(tr.policy_violations),
+                        "syntax_errors": int(tr.syntax_errors),
+                        "turns": tr.transcript,
+                    }
+                )
         viol_cnt += sum(tr.policy_violations for tr in grp)
         syn_cnt += sum(tr.syntax_errors for tr in grp)
         f_events += sum(tr.fault_events for tr in grp)
@@ -1203,7 +1241,7 @@ def evaluate_arm(arm_dir: str, num_tasks: int, k: int):
     del trajs, eval_envs, model, base
     release_host_memory()
 
-    return {
+    metrics_obj = {
         "pass@1": float(np.mean(pass1)),
         f"pass@{k}": float(np.mean(pass_at_k)),
         f"pass^{k}": float(np.mean(pass_pow_k)),
@@ -1213,6 +1251,7 @@ def evaluate_arm(arm_dir: str, num_tasks: int, k: int):
         "fault_recovery_rate": (f_rec / f_events) if f_events > 0 else 0.0,
         "per_target_success": {b: round(sum(v) / len(v), 4) for b, v in sorted(per_bucket.items())},
     }
+    return metrics_obj, sample_transcripts
 
 
 if "results_by_arm" not in globals() or not results_by_arm:
@@ -1224,16 +1263,24 @@ if "results_by_arm" not in globals() or not results_by_arm:
 
 if "summary" not in globals() or not isinstance(summary, dict):
     summary = {}
+if "detailed_eval" not in globals() or not isinstance(detailed_eval, dict):
+    detailed_eval = {}
 if CONFIG.get("eval_sft_baseline", True) and "sft_baseline" not in summary:
-    summary["sft_baseline"] = evaluate_arm(str(SFT_DIR), CONFIG["eval_tasks"], CONFIG["eval_k"])
+    _m, _tr = evaluate_arm(str(SFT_DIR), CONFIG["eval_tasks"], CONFIG["eval_k"])
+    summary["sft_baseline"] = _m
+    detailed_eval["sft_baseline"] = {**_m, "sample_transcripts": _tr}
     print("EVAL [sft_baseline]:", summary["sft_baseline"])
 for arm_name, info in results_by_arm.items():
     if arm_name not in summary:
-        summary[arm_name] = evaluate_arm(info["dir"], CONFIG["eval_tasks"], CONFIG["eval_k"])
+        _m, _tr = evaluate_arm(info["dir"], CONFIG["eval_tasks"], CONFIG["eval_k"])
+        summary[arm_name] = _m
+        detailed_eval[arm_name] = {**_m, "sample_transcripts": _tr}
         print(f"EVAL [{arm_name}]:", summary[arm_name])
 
 out_summary = Path(CONFIG["output_dir"]) / "eval_summary.json"
 out_summary.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+out_detailed = Path(CONFIG["output_dir"]) / "detailed_eval.json"
+out_detailed.write_text(json.dumps(detailed_eval, indent=2), encoding="utf-8")
 
 # Plot comparison bar chart
 metrics_keys = ["pass@1", f"pass@{CONFIG['eval_k']}", f"pass^{CONFIG['eval_k']}", "fault_recovery_rate"]
@@ -1270,6 +1317,9 @@ export_dir = Path(CONFIG["output_dir"]) / "hybrid_export"
 export_dir.mkdir(parents=True, exist_ok=True)
 shutil.copytree(results_by_arm[best_arm]["dir"], export_dir / "best_adapter", dirs_exist_ok=True)
 shutil.copy2(Path(CONFIG["output_dir"]) / "eval_summary.json", export_dir / "eval_summary.json")
+_det_src = Path(CONFIG["output_dir"]) / "detailed_eval.json"
+if _det_src.exists():
+    shutil.copy2(_det_src, export_dir / "detailed_eval.json")
 shutil.copy2(Path(CONFIG["output_dir"]) / "aegis_rl_results.png", export_dir / "aegis_rl_results.png")
 
 archive_path = shutil.make_archive(str(Path(CONFIG["output_dir"]) / "aegis_hybrid_export"), "zip", str(export_dir))
