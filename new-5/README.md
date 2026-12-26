@@ -2,6 +2,8 @@
 
 **TrustTune-RL** is an open-source, multi-tenant **Fine-Tuning-as-a-Service (FTaaS)** post-training and supply-chain security platform combining **Idea 5 (`TrustTune-RL`)** with the **Power Combo (`AReaL + PACE + GSPO + LoRAFusion + SDPO + NB-LoRA`)**, verified both in zero-GPU `HeuristicSimClient` CI simulation and on a real **NVIDIA A100-SXM4-80GB (`Qwen/Qwen2.5-3B-Instruct`, `bf16`)**.
 
+📄 **Full Technical Report:** [`docs/TrustTune_RL_Complete_Guide.pdf`](docs/TrustTune_RL_Complete_Guide.pdf)
+
 ---
 
 ## Verified NVIDIA A100 Highlights (`results/a100_run_v2`)
