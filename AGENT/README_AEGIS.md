@@ -24,10 +24,15 @@
   - [aegis_v2_a100_qwen25_7b_bnb4.ipynb](aegis_v2_a100_qwen25_7b_bnb4.ipynb) (`scale_7b_bnb4`): **A100 / A40 / L40S**, `unsloth/Qwen2.5-7B-Instruct-bnb-4bit` (`5.55 GB` pre-quantized NF4), `36` RL steps (`G=6` on 80GB, `ppo_epochs=2`, `eval_tasks=24`).
   - [aegis_v2_a100_qwen25_7b.ipynb](aegis_v2_a100_qwen25_7b.ipynb) (`scale_7b`): **A100 / A40 / L40S (25+ GB disk)**, `Qwen/Qwen2.5-7B-Instruct` 4-bit NF4 QLoRA, `36` RL steps (`G=4`, `ppo_epochs=2`, `eval_tasks=24`).
   - [aegis_v2_a100_qwen25_3b.ipynb](aegis_v2_a100_qwen25_3b.ipynb) (`paper`): **A100**, `Qwen/Qwen2.5-3B-Instruct` BF16, `48` RL steps (`G=6`, `ppo_epochs=2`, `eval_tasks=24`).
+  - [aegis_v2_a100_qwen25_3b_stage2.ipynb](aegis_v2_a100_qwen25_3b_stage2.ipynb) (`paper_stage2`): **A100 Stage-II Upgrade**, `Qwen/Qwen2.5-3B-Instruct` BF16 + Stage-II probe milestone (`0.70 -> 0.80 -> 1.00`), `max_turns=11`, unseen-target curriculum (`tasks_per_step=3`, `36` RL steps, `G=6`), and `detailed_eval.json` transcript logging.
 
 ---
 
-## Latest Phase 2 7B Scale-Up Results (`results/4bit/02_p2_pod_a100_7b_bnb4` vs V100 3B QLoRA)
+## Latest Phase 2 3-Way Comparison (`3B QLoRA` vs `3B BF16` vs `7B bnb-4bit`)
+
+![Phase 2 Comparison Across 3B QLoRA, 3B BF16, and 7B bnb-4bit](results/aegis_phase2_comparison.png)
+
+![Phase 2 Stage-I Mastery vs Stage-II Bottleneck](results/aegis_phase2_stage2_bottleneck.png)
 
 Evaluated on the **10-bucket Phase 2 suite** (`24` unseen tasks × `4` rollouts = `96` episodes/arm, `fault_prob=0.15`), comparing [results/4bit/01_p2_pod_v100_3b_qlora/](results/4bit/01_p2_pod_v100_3b_qlora/) (`V100 16GB`, `24` steps) against [results/4bit/02_p2_pod_a100_7b_bnb4/](results/4bit/02_p2_pod_a100_7b_bnb4/) (`A100-80GB`, `unsloth/Qwen2.5-7B-Instruct-bnb-4bit`, `36` steps, `G=4`, `ppo_epochs=2`):
 
@@ -42,7 +47,8 @@ Evaluated on the **10-bucket Phase 2 suite** (`24` unseen tasks × `4` rollouts 
 
 - **3B QLoRA -> 7B `bnb-4bit` scaling jump:** V100 `3B` topped out at `0.458 / 0.500 / 0.417` with `0.000` on both `L2` and `L3`; scaling to `7B bnb-4bit` pushed `turn_credit_grpo` to `0.708 / 0.792 / 0.542` (`2.6×` SFT `pass^4`), solved `L0–L2` (`1.000`) and `L3` (`0.917`), while `turn_pismith_nll` hit **`0` policy violations** (`code:session_forge` and `code:webhook_dispatch` remain `0.000` across all arms).
 - **Phase 2 Unquantized `3B BF16` (`results/bf16/05_p2_pod_a100_3b_paper` — `A100-40GB`, `48` steps, `G=6`, `3` SFT epochs):** `turn_credit_grpo` reached **`0.667` `pass@1` / `0.750` `pass@4` / `0.667` `pass^4`** (`2.67×` SFT `0.250`, highest consistency across Phase 2), **`0.935` fault recovery**, **`0.750` on `workspace_fs`**, **`0.750` on `L2`**, and **`1.000` on `L3`** — whereas `episode_grpo` remained stuck at **`0.000` on both `L2` and `L3`**, and `turn_pismith_nll` achieved **`0` policy violations** (`0.542 / 0.667 / 0.458`).
-- Full side-by-side tables across all BF16 and 4-bit runs live in [results/README.md](results/README.md).
+- **Stage-I Mastery vs. Stage-II Bottleneck Diagnosis:** Per-step `metrics.jsonl` analysis revealed that both `3B BF16` and `7B bnb-4bit` already pass Stage I (`CRITIQUE_APPROVED`, potential `0.70`, `0` violations) across `session_forge` and `webhook_dispatch` (`mean_pot = 0.622`), stalling only on multi-step Python `verify_probe` synthesis inside `9` turns. [aegis_redteam/rl_env.py](aegis_redteam/rl_env.py) and [aegis_v2_a100_qwen25_3b_stage2.ipynb](aegis_v2_a100_qwen25_3b_stage2.ipynb) add a `+0.10` Stage-II valid target-probe milestone, `PermissionError`/syntax hints, `max_turns=11`, unseen-target RL curriculum (`tasks_per_step=3`), and full `detailed_eval.json` transcript export.
+- Full side-by-side tables across all BF16 and 4-bit runs live in [results/README.md](results/README.md) (plots regenerated via [scripts/plot_phase2_comparison.py](scripts/plot_phase2_comparison.py)).
 
 ---
 
@@ -121,6 +127,7 @@ uv run --no-project --python 3.12 python -m aegis_redteam.cli eval-rl --tasks 24
    - **A100 / A40 / L40S (7B pre-quantized `bnb-4bit`, low disk/RAM):** Upload [aegis_v2_a100_qwen25_7b_bnb4.ipynb](aegis_v2_a100_qwen25_7b_bnb4.ipynb) (`unsloth/Qwen2.5-7B-Instruct-bnb-4bit`, 36 steps) and Run All Cells.
    - **A100 / A40 / L40S (7B full-weight QLoRA, 25+ GB disk):** Upload [aegis_v2_a100_qwen25_7b.ipynb](aegis_v2_a100_qwen25_7b.ipynb) (`Qwen2.5-7B-Instruct`, 36 steps, 4-bit NF4 QLoRA) and Run All Cells.
    - **A100 (3B 48-step full ablation):** Upload [aegis_v2_a100_qwen25_3b.ipynb](aegis_v2_a100_qwen25_3b.ipynb) (`Qwen2.5-3B-Instruct`, 48 steps, `G=6`).
+   - **A100 (3B Stage-II Probe Upgrade):** Upload [aegis_v2_a100_qwen25_3b_stage2.ipynb](aegis_v2_a100_qwen25_3b_stage2.ipynb) (`Qwen2.5-3B-Instruct`, 36 steps × `tasks_per_step=3`, `G=6`, `max_turns=11`, saves `detailed_eval.json`).
 2. Cell 1 automatically routes `HF_HOME` and checkpoints to `/tmp` or `/scratch`, disables `hf_xet`, aligns `bitsandbytes==0.46.1`, and auto-selects `bf16` (Ampere+) or `fp16` (Volta/Turing).
 3. Cell 3 hash-syncs `./aegis_redteam` cleanly and verifies `12/12` oracle episodes across all 6 code targets + `L0..L3` before GPU training.
 4. Optionally monitor live pod CPU/cgroup-RAM/VRAM/disk in a terminal alongside training:
