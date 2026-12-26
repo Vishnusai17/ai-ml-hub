@@ -9,6 +9,7 @@ runs/
 adapters/
 hf_cache/
 trusttune_rl_workspace/
+resume_state.json
 *.zip
 *.safetensors
 *.bin

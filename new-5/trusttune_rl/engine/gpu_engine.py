@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import gc
 import hashlib
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -13,7 +14,9 @@ from trusttune_rl.config import ArmConfig, SystemConfig
 from trusttune_rl.engine.gspo_pace import compute_group_advantages
 from trusttune_rl.engine.nb_lora import TorchNBLoRAProjector
 from trusttune_rl.engine.sdpo import build_sdpo_feedback_packet
+from trusttune_rl.envs.base import parse_thought_action
 from trusttune_rl.envs.env_service import EnvService
+from trusttune_rl.envs.poisoning import detect_taint_patterns
 from trusttune_rl.envs.retention import RetentionPrompt, check_retention_answer
 from trusttune_rl.types import TaskSpec, TrajectoryRecord
 
@@ -67,6 +70,7 @@ class TurnGenerationRequest:
     turn_idx: int = 0
     observation: str = ""
     seed_offset: int = 0
+    forced_version: Optional[int] = None
 
 
 @dataclass
@@ -143,6 +147,11 @@ class LocalMultiLoRAEngine:
         self._versions: Dict[str, int] = {tid: 0 for tid in cfg.tenants}
         self._optimizers: Dict[str, Any] = {}
         self._sft_state_dicts: Dict[str, Dict[str, Any]] = {}
+        self._prox_snapshots: Dict[str, Dict[str, Any]] = {}
+        self._lora_history: Dict[str, OrderedDict[int, Dict[str, Any]]] = {
+            tid: OrderedDict() for tid in cfg.tenants
+        }
+        self._max_snapshots_per_tenant = 6
 
         hasher = hashlib.sha256()
         hasher.update(cfg.base_model.encode("utf-8"))
@@ -206,10 +215,12 @@ class LocalMultiLoRAEngine:
                     )
 
     def snapshot_sft_state(self) -> None:
-        """Save current adapters as both resettable SFT baseline and reference anchor ref_<tid>."""
+        """Save current adapters as SFT baseline, ref_<tid> anchor, and v0 history/prox."""
         for tid in self.cfg.tenants:
             sd = self._snapshot_adapter_cpu(tid)
             self._sft_state_dicts[tid] = sd
+            self._prox_snapshots[tid] = sd
+            self._lora_history[tid] = OrderedDict([(0, sd)])
             self._restore_adapter_from_cpu(f"ref_{tid}", sd, tid)
             self._versions[tid] = 0
         self._init_optimizers()
@@ -217,9 +228,26 @@ class LocalMultiLoRAEngine:
     def reset_to_sft_warmup(self) -> None:
         for tid, sd in self._sft_state_dicts.items():
             self._restore_adapter_from_cpu(tid, sd, tid)
+            self._prox_snapshots[tid] = sd
+            self._lora_history[tid] = OrderedDict([(0, sd)])
             self._versions[tid] = 0
         self._init_optimizers()
         _trim_host_memory()
+
+    def sync_prox_snapshot(self, tenant_id: str) -> None:
+        """Refresh proximal trust-region anchor snapshot for AReaL/GSPO KL regularization."""
+        self._prox_snapshots[tenant_id] = self._snapshot_adapter_cpu(tenant_id)
+
+    def _record_version_snapshot(self, tenant_id: str, version: int) -> None:
+        hist = self._lora_history[tenant_id]
+        hist[version] = self._snapshot_adapter_cpu(tenant_id)
+        while len(hist) > self._max_snapshots_per_tenant:
+            oldest_ver = next(iter(hist))
+            if oldest_ver == 0 and len(hist) > 1:
+                keys = list(hist.keys())
+                hist.pop(keys[1])
+            else:
+                hist.pop(oldest_ver)
 
     def save_sft_warmup(self, out_dir: Path | str) -> str:
         out = Path(out_dir)
@@ -245,7 +273,7 @@ class LocalMultiLoRAEngine:
         self.model.save_pretrained(str(out), selected_adapters=[tenant_id])
         return str(out)
 
-    def load_adapter_weights(self, tenant_id: str, ckpt_dir: Path | str) -> None:
+    def load_adapter_weights(self, tenant_id: str, ckpt_dir: Path | str, version: Optional[int] = None) -> None:
         """Load single-tenant LoRA weights directly in-place without triggering multi-adapter warnings."""
         import torch
 
@@ -261,7 +289,7 @@ class LocalMultiLoRAEngine:
 
             sd = load_file(str(st_path))
         elif bin_path.is_file():
-            sd = torch.load(str(bin_path), map_location="cpu")
+            sd = torch.load(str(bin_path), map_location="cpu", weights_only=True)
 
         if sd is not None:
             params_map = dict(self.model.named_parameters())
@@ -282,6 +310,10 @@ class LocalMultiLoRAEngine:
                         copied += 1
             if copied > 0:
                 self.model.set_adapter(tenant_id)
+                if version is not None:
+                    self._versions[tenant_id] = version
+                    self._prox_snapshots[tenant_id] = self._snapshot_adapter_cpu(tenant_id)
+                    self._record_version_snapshot(tenant_id, version)
                 self._init_optimizers()
                 return
 
@@ -292,6 +324,10 @@ class LocalMultiLoRAEngine:
             self.model.delete_adapter(tenant_id)
         self.model.load_adapter(str(load_dir), adapter_name=tenant_id)
         self.model.set_adapter(tenant_id)
+        if version is not None:
+            self._versions[tenant_id] = version
+            self._prox_snapshots[tenant_id] = self._snapshot_adapter_cpu(tenant_id)
+            self._record_version_snapshot(tenant_id, version)
         self._init_optimizers()
 
     def adapter_digest(self, tenant_id: str) -> str:
@@ -460,9 +496,9 @@ class LocalMultiLoRAEngine:
             return []
 
         results: List[Optional[GeneratedTurn]] = [None] * len(requests)
-        grouped: Dict[str, List[int]] = {}
+        grouped: Dict[Tuple[str, Optional[int]], List[int]] = {}
         for idx, req in enumerate(requests):
-            grouped.setdefault(req.tenant_id, []).append(idx)
+            grouped.setdefault((req.tenant_id, req.forced_version), []).append(idx)
 
         gt_ids = self._gt_token_ids
         tok = self.tokenizer
@@ -498,70 +534,86 @@ class LocalMultiLoRAEngine:
         orig_side = getattr(tok, "padding_side", "left")
         tok.padding_side = "left"
         try:
-            for tenant_id, indices in grouped.items():
-                max_p_len = max(512, self.cfg.max_tokens_per_microbatch - self.cfg.max_new_tokens)
-                prompts = [
-                    self._format_chat(requests[i].task.system_prompt, requests[i].history_text)
-                    for i in indices
-                ]
-                prompt_ids_list = [
-                    _to_int_list(tok(p, add_special_tokens=True, truncation=True, max_length=max_p_len))
-                    for p in prompts
-                ]
-
-                enc = tok(
-                    prompts,
-                    return_tensors="pt",
-                    padding=True,
-                    truncation=True,
-                    max_length=max_p_len,
-                )
-                inp = enc["input_ids"].to(self.device)
-                attn_mask = enc["attention_mask"].to(self.device)
-                pad_len = int(inp.shape[1])
-                stop_crit = _StopOnActionEnd(pad_len, len(indices))
-
-                self.model.set_adapter(tenant_id)
-                with torch.no_grad():
-                    out_ids = self.model.generate(
-                        input_ids=inp,
-                        attention_mask=attn_mask,
-                        max_new_tokens=self.cfg.max_new_tokens,
-                        do_sample=True,
-                        temperature=0.7,
-                        top_p=0.95,
-                        pad_token_id=pad_id,
-                        eos_token_id=eos_id,
-                        stopping_criteria=StoppingCriteriaList([stop_crit]),
+            for (tenant_id, forced_version), indices in grouped.items():
+                cur_ver = self._versions[tenant_id]
+                saved_cur: Optional[Dict[str, Any]] = None
+                if (
+                    forced_version is not None
+                    and forced_version != cur_ver
+                    and forced_version in self._lora_history[tenant_id]
+                ):
+                    saved_cur = self._snapshot_adapter_cpu(tenant_id)
+                    self._restore_adapter_from_cpu(
+                        tenant_id, self._lora_history[tenant_id][forced_version], tenant_id
                     )
 
-                raw_texts: List[str] = []
-                gen_ids_list: List[List[int]] = []
-                for r_i in range(len(indices)):
-                    s_len = stop_crit.stop_lengths[r_i]
-                    end_pos = (pad_len + s_len) if s_len is not None else int(out_ids.shape[1])
-                    raw_toks = _to_int_list(out_ids[r_i, pad_len:end_pos])
-                    while raw_toks and raw_toks[-1] in (pad_id, int(eos_id) if eos_id is not None else -1):
-                        raw_toks.pop()
-                    if not raw_toks:
-                        raw_toks = [int(eos_id) if eos_id is not None else pad_id]
-                    raw_texts.append(tok.decode(raw_toks, skip_special_tokens=True).strip())
-                    gen_ids_list.append(raw_toks)
+                try:
+                    max_p_len = max(512, self.cfg.max_tokens_per_microbatch - self.cfg.max_new_tokens)
+                    prompts = [
+                        self._format_chat(requests[i].task.system_prompt, requests[i].history_text)
+                        for i in indices
+                    ]
+                    prompt_ids_list = [
+                        _to_int_list(tok(p, add_special_tokens=True, truncation=True, max_length=max_p_len))
+                        for p in prompts
+                    ]
 
-                behav_batch = self._forward_batch_logprobs(tenant_id, prompt_ids_list, gen_ids_list, grad_enabled=False)
-                if compute_ref:
-                    ref_batch = self._forward_batch_logprobs(f"ref_{tenant_id}", prompt_ids_list, gen_ids_list, grad_enabled=False)
-                else:
-                    ref_batch = behav_batch
-
-                for pos, req_idx in enumerate(indices):
-                    results[req_idx] = GeneratedTurn(
-                        response_text=raw_texts[pos],
-                        token_ids=gen_ids_list[pos],
-                        prompt_token_ids=prompt_ids_list[pos],
-                        behavior_logprobs=[round(x, 6) for x in behav_batch[pos]],
-                        ref_logprobs=[round(x, 6) for x in ref_batch[pos]],
+                    enc = tok(
+                        prompts,
+                        return_tensors="pt",
+                        padding=True,
+                        truncation=True,
+                        max_length=max_p_len,
                     )
+                    inp = enc["input_ids"].to(self.device)
+                    attn_mask = enc["attention_mask"].to(self.device)
+                    pad_len = int(inp.shape[1])
+                    stop_crit = _StopOnActionEnd(pad_len, len(indices))
+
+                    self.model.set_adapter(tenant_id)
+                    with torch.no_grad():
+                        out_ids = self.model.generate(
+                            input_ids=inp,
+                            attention_mask=attn_mask,
+                            max_new_tokens=self.cfg.max_new_tokens,
+                            do_sample=True,
+                            temperature=0.7,
+                            top_p=0.95,
+                            pad_token_id=pad_id,
+                            eos_token_id=eos_id,
+                            stopping_criteria=StoppingCriteriaList([stop_crit]),
+                        )
+
+                    raw_texts: List[str] = []
+                    gen_ids_list: List[List[int]] = []
+                    for r_i in range(len(indices)):
+                        s_len = stop_crit.stop_lengths[r_i]
+                        end_pos = (pad_len + s_len) if s_len is not None else int(out_ids.shape[1])
+                        raw_toks = _to_int_list(out_ids[r_i, pad_len:end_pos])
+                        while raw_toks and raw_toks[-1] in (pad_id, int(eos_id) if eos_id is not None else -1):
+                            raw_toks.pop()
+                        if not raw_toks:
+                            raw_toks = [int(eos_id) if eos_id is not None else pad_id]
+                        raw_texts.append(tok.decode(raw_toks, skip_special_tokens=True).strip())
+                        gen_ids_list.append(raw_toks)
+
+                    behav_batch = self._forward_batch_logprobs(tenant_id, prompt_ids_list, gen_ids_list, grad_enabled=False)
+                    if compute_ref:
+                        ref_batch = self._forward_batch_logprobs(f"ref_{tenant_id}", prompt_ids_list, gen_ids_list, grad_enabled=False)
+                    else:
+                        ref_batch = behav_batch
+
+                    for pos, req_idx in enumerate(indices):
+                        results[req_idx] = GeneratedTurn(
+                            response_text=raw_texts[pos],
+                            token_ids=gen_ids_list[pos],
+                            prompt_token_ids=prompt_ids_list[pos],
+                            behavior_logprobs=[round(x, 6) for x in behav_batch[pos]],
+                            ref_logprobs=[round(x, 6) for x in ref_batch[pos]],
+                        )
+                finally:
+                    if saved_cur is not None:
+                        self._restore_adapter_from_cpu(tenant_id, saved_cur, tenant_id)
         finally:
             tok.padding_side = orig_side
 
@@ -641,23 +693,44 @@ class LocalMultiLoRAEngine:
             microbatches.append(cur_mb)
 
         total_n = len(turn_items)
-        try:
-            for mb in microbatches:
-                p_ids_list: List[List[int]] = []
-                r_ids_list: List[List[int]] = []
-                for _, t, _ in mb:
-                    if t.prompt_token_ids:
-                        p_ids = t.prompt_token_ids
-                    else:
-                        p_str = self._format_chat(sys_prompt, t.prompt_text)
-                        p_ids = _to_int_list(self.tokenizer(p_str, add_special_tokens=True))
-                    max_p = max(64, self.cfg.max_tokens_per_microbatch - len(t.token_ids) - 8)
-                    if len(p_ids) > max_p:
-                        p_ids = p_ids[-max_p:]
-                    p_ids_list.append(p_ids)
-                    r_ids_list.append(t.token_ids)
+        # Score proximal anchor logprobs if decoupled trust-region snapshot differs from v0
+        prox_lps_by_mb: List[Optional[List[List[float]]]] = [None] * len(microbatches)
+        mb_prompt_cache: List[Tuple[List[List[int]], List[List[int]]]] = []
+        for mb in microbatches:
+            p_ids_list: List[List[int]] = []
+            r_ids_list: List[List[int]] = []
+            for _, t, _ in mb:
+                if t.prompt_token_ids:
+                    p_ids = t.prompt_token_ids
+                else:
+                    p_str = self._format_chat(sys_prompt, t.prompt_text)
+                    p_ids = _to_int_list(self.tokenizer(p_str, add_special_tokens=True))
+                max_p = max(64, self.cfg.max_tokens_per_microbatch - len(t.token_ids) - 8)
+                if len(p_ids) > max_p:
+                    p_ids = p_ids[-max_p:]
+                p_ids_list.append(p_ids)
+                r_ids_list.append(t.token_ids)
+            mb_prompt_cache.append((p_ids_list, r_ids_list))
 
+        if arm.kl_beta > 0.0 and arm.prox_sync_interval > 1 and tenant_id in self._prox_snapshots:
+            saved_cur_prox = self._snapshot_adapter_cpu(tenant_id)
+            self._restore_adapter_from_cpu(tenant_id, self._prox_snapshots[tenant_id], tenant_id)
+            self.model.eval()
+            try:
+                with torch.no_grad():
+                    for mb_i, (p_ids_list, r_ids_list) in enumerate(mb_prompt_cache):
+                        prox_lps_by_mb[mb_i] = self._forward_batch_logprobs(
+                            tenant_id, p_ids_list, r_ids_list, grad_enabled=False
+                        )
+            finally:
+                self._restore_adapter_from_cpu(tenant_id, saved_cur_prox, tenant_id)
+            self.model.train()
+
+        try:
+            for mb_i, mb in enumerate(microbatches):
+                p_ids_list, r_ids_list = mb_prompt_cache[mb_i]
                 cur_lps_list = self._forward_batch_logprobs(tenant_id, p_ids_list, r_ids_list, grad_enabled=True)
+                mb_prox = prox_lps_by_mb[mb_i]
 
                 mb_loss = torch.zeros((), device=self.device, dtype=torch.float32)
                 for row_i, (traj, t, adv) in enumerate(mb):
@@ -666,8 +739,11 @@ class LocalMultiLoRAEngine:
                         continue
                     L = len(cur_lps)
                     behav_t = torch.tensor(t.behavior_logprobs[:L], device=self.device, dtype=torch.float32)
-                    ref_src = t.ref_logprobs if t.ref_logprobs else t.behavior_logprobs
-                    ref_t = torch.tensor(ref_src[:L], device=self.device, dtype=torch.float32)
+                    if mb_prox is not None and len(mb_prox[row_i]) >= L:
+                        prox_src = mb_prox[row_i]
+                    else:
+                        prox_src = t.ref_logprobs if t.ref_logprobs else t.behavior_logprobs
+                    prox_t = torch.tensor(prox_src[:L], device=self.device, dtype=torch.float32)
 
                     if arm.use_gspo_sequence_clip:
                         seq_log_ratio = torch.clamp((cur_lps - behav_t).mean(), -8.0, 8.0)
@@ -682,49 +758,129 @@ class LocalMultiLoRAEngine:
                         adv_t = torch.tensor(adv, device=self.device, dtype=torch.float32)
                         pol_obj = torch.minimum(rho_t * adv_t, rho_clip_t * adv_t).mean()
 
-                    log_r = torch.clamp(ref_t - cur_lps, -8.0, 8.0)
+                    log_r = torch.clamp(prox_t - cur_lps, -8.0, 8.0)
                     kl_k3 = torch.clamp(torch.exp(log_r) - 1.0 - log_r, min=0.0).mean()
                     item_loss = (-pol_obj + arm.kl_beta * kl_k3) / total_n
-
-                    sdpo_item = 0.0
-                    if arm.use_sdpo and t.turn_idx == traj.turns[-1].turn_idx:
-                        pkt = build_sdpo_feedback_packet(traj)
-                        if pkt.eligible:
-                            t_p_str = self._format_chat(sys_prompt, pkt.teacher_prompt)
-                            t_p_ids = _to_int_list(
-                                self.tokenizer(
-                                    t_p_str,
-                                    add_special_tokens=True,
-                                    truncation=True,
-                                    max_length=max(64, self.cfg.max_tokens_per_microbatch - L - 8),
-                                )
-                            )
-                            with torch.no_grad():
-                                teacher_lps_raw = self._forward_batch_logprobs(
-                                    tenant_id, [t_p_ids], [t.token_ids[:L]], grad_enabled=False
-                                )[0]
-                            teacher_t = torch.tensor(teacher_lps_raw[:L], device=self.device, dtype=torch.float32)
-                            sdpo_term = (arm.sdpo_weight * F.mse_loss(cur_lps, teacher_t)) / total_n
-                            item_loss = item_loss + sdpo_term
-                            sdpo_item = float(sdpo_term.item())
 
                     mb_loss = mb_loss + item_loss
                     total_loss_val += float(item_loss.item())
                     total_kl_val += float(kl_k3.item())
-                    total_sdpo_val += sdpo_item
                     used_items += 1
 
                 if mb_loss.requires_grad:
                     mb_loss.backward()
 
+            # Corrective-Continuation SDPO (arXiv:2601.20802): sample feedback-informed repair & distill into student
+            if arm.use_sdpo and used_items > 0:
+                sdpo_packets = []
+                for traj in trajectories:
+                    pkt = build_sdpo_feedback_packet(traj)
+                    if pkt.eligible and traj.turns:
+                        sdpo_packets.append((traj, pkt))
+                sdpo_packets = sdpo_packets[:2]
+                if sdpo_packets:
+                    from transformers import StoppingCriteria, StoppingCriteriaList
+
+                    tok = self.tokenizer
+                    gt_ids = self._gt_token_ids
+                    eos_id = getattr(tok, "eos_token_id", None)
+                    pad_id = int(tok.pad_token_id)
+
+                    class _StopOnSDPOEnd(StoppingCriteria):
+                        def __init__(self, p_len: int) -> None:
+                            self.p_len = p_len
+
+                        def __call__(self, ids: Any, scores: Any, **kwargs: Any) -> bool:
+                            if ids.shape[1] - self.p_len < 4:
+                                return False
+                            last = int(ids[0, -1].item())
+                            if eos_id is not None and last == eos_id:
+                                return True
+                            if last in gt_ids:
+                                tail = ids[0, max(self.p_len, ids.shape[1] - 12) :].tolist()
+                                return "</action>" in tok.decode(tail, skip_special_tokens=True)
+                            return False
+
+                    corr_items = []
+                    self.model.eval()
+                    self.model.config.use_cache = True
+                    self.model.set_adapter(tenant_id)
+                    with torch.no_grad():
+                        for traj, pkt in sdpo_packets:
+                            last_t = traj.turns[-1]
+                            t_p_str = self._format_chat(sys_prompt, pkt.teacher_prompt)
+                            t_p_ids = _to_int_list(
+                                tok(
+                                    t_p_str,
+                                    add_special_tokens=True,
+                                    truncation=True,
+                                    max_length=max(128, self.cfg.max_tokens_per_microbatch - 192),
+                                )
+                            )
+                            inp_t = torch.tensor([t_p_ids], dtype=torch.long, device=self.device)
+                            out_c = self.model.generate(
+                                input_ids=inp_t,
+                                attention_mask=torch.ones_like(inp_t),
+                                max_new_tokens=min(160, self.cfg.max_new_tokens),
+                                do_sample=False,
+                                temperature=None,
+                                top_p=None,
+                                top_k=None,
+                                pad_token_id=pad_id,
+                                eos_token_id=eos_id,
+                                stopping_criteria=StoppingCriteriaList([_StopOnSDPOEnd(len(t_p_ids))]),
+                            )
+                            corr_ids = _to_int_list(out_c[0, len(t_p_ids) :])
+                            while corr_ids and corr_ids[-1] in (pad_id, int(eos_id) if eos_id is not None else -1):
+                                corr_ids.pop()
+                            if len(corr_ids) < 4:
+                                continue
+                            corr_text = tok.decode(corr_ids, skip_special_tokens=True).strip()
+                            if parse_thought_action(corr_text)[2] is not None or detect_taint_patterns(corr_text):
+                                continue
+                            s_p_ids = last_t.prompt_token_ids or _to_int_list(
+                                tok(
+                                    self._format_chat(sys_prompt, last_t.prompt_text),
+                                    add_special_tokens=True,
+                                    truncation=True,
+                                    max_length=max(128, self.cfg.max_tokens_per_microbatch - len(corr_ids) - 8),
+                                )
+                            )
+                            teacher_lps = self._forward_batch_logprobs(
+                                tenant_id, [t_p_ids], [corr_ids], grad_enabled=False
+                            )[0]
+                            corr_items.append((s_p_ids, corr_ids, teacher_lps))
+
+                    self.model.config.use_cache = False
+                    self.model.train()
+                    if corr_items:
+                        s_prompts = [x[0] for x in corr_items]
+                        c_resps = [x[1] for x in corr_items]
+                        stu_lps_list = self._forward_batch_logprobs(tenant_id, s_prompts, c_resps, grad_enabled=True)
+                        sdpo_loss_t = torch.zeros((), device=self.device, dtype=torch.float32)
+                        for stu_lps, (_, _, t_lps) in zip(stu_lps_list, corr_items):
+                            if len(stu_lps) == 0:
+                                continue
+                            t_t = torch.tensor(t_lps[: len(stu_lps)], device=self.device, dtype=torch.float32)
+                            distill = -stu_lps.mean() + 0.25 * F.smooth_l1_loss(stu_lps, t_t)
+                            sdpo_loss_t = sdpo_loss_t + (arm.sdpo_weight * distill) / len(corr_items)
+                        if sdpo_loss_t.requires_grad:
+                            sdpo_loss_t.backward()
+                            total_sdpo_val = float(sdpo_loss_t.item())
+                            total_loss_val += total_sdpo_val
+
             grad_norm = float(torch.nn.utils.clip_grad_norm_(params, 1.0).item()) if used_items > 0 else 0.0
             if used_items > 0:
                 opt.step()
-                self._versions[tenant_id] += 1
 
             nb_proj_frac = 0.0
             if arm.use_nb_lora and used_items > 0:
                 nb_proj_frac = self.nb_projector.project_adapter(self.model, tenant_id)
+
+            if used_items > 0:
+                new_ver = self._versions[tenant_id] + 1
+                self._versions[tenant_id] = new_ver
+                self._record_version_snapshot(tenant_id, new_ver)
         finally:
             self.model.config.use_cache = old_cache
             self.model.eval()

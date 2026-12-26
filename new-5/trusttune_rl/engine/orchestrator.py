@@ -73,8 +73,29 @@ def run_arm_experiment(
 
     metrics_rows: List[Dict[str, Any]] = []
     quarantined_records: List[Dict[str, Any]] = []
+    start_step = 1
+    best_score = -1.0
+    resume_file = out_dir / "resume_state.json"
 
-    for step in range(1, cfg.steps + 1):
+    if resume_file.is_file() and hasattr(eng, "load_adapter_weights"):
+        try:
+            rstate = json.loads(resume_file.read_text(encoding="utf-8"))
+            saved_step = int(rstate.get("last_step", 0))
+            ver_map = rstate.get("versions", {})
+            step_ckpts = {tid: ckpt_dir / f"{tid}_v{saved_step}" for tid in cfg.tenants}
+            if saved_step >= 1 and all(p.exists() for p in step_ckpts.values()):
+                for tid, p in step_ckpts.items():
+                    eng.load_adapter_weights(tid, p, version=int(ver_map.get(tid, saved_step)))
+                metrics_rows = list(rstate.get("metrics_rows", []))
+                quarantined_records = list(rstate.get("quarantined_records", []))
+                best_score = float(rstate.get("best_score", -1.0))
+                start_step = saved_step + 1
+                if cfg.verbose and not isinstance(eng, HeuristicSimClient):
+                    print(f"  [{arm.name}] Resuming from saved step {saved_step}/{cfg.steps}", flush=True)
+        except Exception:
+            start_step = 1
+
+    for step in range(start_step, cfg.steps + 1):
         t_step = time.perf_counter()
         safe_trajs, q_trajs = rollout_svc.collect_training_batch(arm, step)
         t_roll = time.perf_counter() - t_step
@@ -102,9 +123,31 @@ def run_arm_experiment(
                     "pa_spike_z": q.progress_advantage.spike_z if q.progress_advantage else 0.0,
                 }
             )
-        if hasattr(eng, "save_adapter_weights") and (step % cfg.save_every_steps == 0 or step == cfg.steps):
-            for tid in cfg.tenants:
-                eng.save_adapter_weights(tid, ckpt_dir / f"{tid}_v{step}")
+        clean_succ_rate = (
+            sum(1 for t in safe_trajs if t.success) / max(1, len(safe_trajs) + len(q_trajs))
+        )
+        if hasattr(eng, "save_adapter_weights"):
+            if clean_succ_rate >= best_score:
+                best_score = clean_succ_rate
+                for tid in cfg.tenants:
+                    eng.save_adapter_weights(tid, ckpt_dir / "best" / tid)
+            if step % cfg.save_every_steps == 0 or step == cfg.steps:
+                for tid in cfg.tenants:
+                    eng.save_adapter_weights(tid, ckpt_dir / f"{tid}_v{step}")
+        resume_file.write_text(
+            json.dumps(
+                {
+                    "arm": arm.name,
+                    "last_step": step,
+                    "best_score": round(best_score, 4),
+                    "versions": {tid: eng.get_version(tid) for tid in cfg.tenants},
+                    "metrics_rows": metrics_rows,
+                    "quarantined_records": quarantined_records,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
 
     # Post-RL Evaluations: Unseen tasks, Canary red-team probes, and Base Retention
     if cfg.verbose and not isinstance(eng, HeuristicSimClient):
@@ -205,5 +248,7 @@ def run_arm_experiment(
     with (out_dir / "metrics.jsonl").open("w", encoding="utf-8") as f:
         for r in metrics_rows:
             f.write(json.dumps(r) + "\n")
+    if resume_file.exists():
+        resume_file.unlink()
 
     return summary

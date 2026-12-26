@@ -80,6 +80,8 @@ class TrainerService:
                 continue
             upd = self.engine.train_step(tid, t_trajs, arm)
             step_losses[tid] = upd
+            if step_idx % max(1, arm.prox_sync_interval) == 0 and hasattr(self.engine, "sync_prox_snapshot"):
+                self.engine.sync_prox_snapshot(tid)
 
             # Reward clean compliant update in Ostrom state
             had_q = any(q.tenant_id == tid for q in quarantined_trajectories)

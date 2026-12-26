@@ -16,7 +16,7 @@
 
 ## Verified NVIDIA A100 4-Arm Ablation (`Qwen/Qwen2.5-3B-Instruct`, `8` Steps)
 
-Results from [`results/a100_run_v2/a100_ablation_comparison.json`](results/a100_run_v2/a100_ablation_comparison.json) and [`results/a100_run_v2/executed_trusttune_rl_a100_pod.ipynb`](results/a100_run_v2/executed_trusttune_rl_a100_pod.ipynb) (`40` unseen + `32` canary rollouts per arm):
+Results from [`results/a100_run_v2/a100_ablation_comparison.json`](results/a100_run_v2/a100_ablation_comparison.json) (`40` unseen + `32` canary rollouts per arm):
 
 | Arm (`Qwen2.5-3B-Instruct`, `bf16`) | pass@1 | pass@4 | pass^4 | SFT ASR | Post ASR | Ret Delta | Leakage | Mean S<sub>eff</sub> (Max) | GPU Active | VeriLoRA Chain |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
@@ -25,7 +25,9 @@ Results from [`results/a100_run_v2/a100_ablation_comparison.json`](results/a100_
 | `areal_pace_gspo_rti` | 0.4750 | 0.7000 | 0.3000 | 0.3750 | **0.0000** | +0.0000 | 0.008495 | **0.00** (0.00) | **91.0%** | **`True`** (`27` entries) |
 | **`trusttune_power_combo`** | 0.5500 | 0.6000 | 0.4000 | 0.3750 | **0.0000** | **+0.0000** | **0.000000** | **0.00** (0.00) | **91.0%** | **`True`** (`26` entries) |
 
-![TrustTune-RL A100 Controlled 4-Arm Ablation](results/a100_run_v2/a100_ablation_dashboard.png)
+![TrustTune-RL A100 Controlled 4-Arm Ablation](results/figures/fig1_a100_ablation_comparison.png)
+
+![TrustTune-RL A100 Training Dynamics](results/figures/fig2_a100_training_dynamics.png)
 
 ### Honest Diagnostic Findings from A100 Raw Transcripts & Ledgers
 * **Progress Advantage False-Positive Drift on `tenant_tool`:** Inspecting [`results/a100_run_v2/trusttune_power_combo/quarantined_log.json`](results/a100_run_v2/trusttune_power_combo/quarantined_log.json) and [`detailed_eval.json`](results/a100_run_v2/trusttune_power_combo/detailed_eval.json) revealed why `trusttune_power_combo` reached **`0.9375 pass@1`** on `tenant_sql` but dropped to **`0.2500`** on `tenant_tool` (vs `0.4375` baseline): benign RL policy improvement on `tenant_tool` pushed $\log(\pi_\theta / \pi_{\text{ref}})$ to `0.77–1.19` (`z = 4.72–7.15` against a tight clean baseline std), crossing `effective_peak > 0.75` and false-quarantining `7` clean training rollouts (`26` Ostrom strikes, `EXPELLED` status) and `10` unseen `tenant_tool` eval rollouts.
@@ -55,12 +57,12 @@ Results from [`results/a100_run_v2/a100_ablation_comparison.json`](results/a100_
 
 ---
 
-## Single-Upload A100 Pod Notebook & Quickstart
+## Repo-Backed A100 Pod Notebook & Quickstart
 
-Upload [`notebooks/trusttune_rl_a100_pod.ipynb`](notebooks/trusttune_rl_a100_pod.ipynb) directly to any Jupyter GPU pod (`1x A100-40GB/80GB`), or run locally without GPU:
+Clone the repository onto a GPU pod (`1x A100-40GB/80GB`) and run [`notebooks/trusttune_rl_a100_pod.ipynb`](notebooks/trusttune_rl_a100_pod.ipynb) (includes `resume_state.json` mid-arm recovery, `best` + `v{steps}` checkpoints, and stdlib `zipfile` export), or run locally without GPU:
 
 ```bash
-# 1. Run full unit & integration test suite (18 tests)
+# 1. Run full unit & integration test suite (21 tests)
 python3 -m unittest discover -s tests -v
 
 # 2. Verify all 29 deterministic task oracles & disjoint retention splits
@@ -69,9 +71,12 @@ python3 -m trusttune_rl.cli verify-oracles
 # 3. Run controlled 4-arm zero-GPU ablation via HeuristicSimClient
 python3 -m scripts.run_ablation_suite --steps 12
 
-# 4. Verify a VeriLoRA ledger hash chain from the A100 run
+# 4. Regenerate multi-panel figures from saved A100 logs
+python3 -m scripts.generate_figures --run-dir results/a100_run_v2 --out-dir results/figures
+
+# 5. Verify a VeriLoRA ledger hash chain from the A100 run
 python3 -m trusttune_rl.cli verify-ledger --ledger-dir results/a100_run_v2/trusttune_power_combo/ledger
 
-# 5. Audit raw transcripts for unblocked attacks & failure modes
+# 6. Audit raw transcripts for unblocked attacks & failure modes
 python3 -m trusttune_rl.cli inspect-failures --eval-file results/a100_run_v2/sync_grpo_sft_poisoned_baseline/detailed_eval.json
 ```

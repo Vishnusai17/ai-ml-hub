@@ -233,6 +233,83 @@ class TestPowerComboAndAblation(unittest.TestCase):
             audit = TranscriptAuditor.audit_file(Path(tmp) / "trusttune_power_combo" / "detailed_eval.json")
             self.assertEqual(audit["unblocked_attacks"], 0)
 
+    def test_gpu_engine_version_history_and_prox_snapshot(self) -> None:
+        try:
+            import torch
+            import torch.nn as nn
+            from collections import OrderedDict
+        except ImportError:
+            self.skipTest("torch not installed")
+
+        class _DummyPeft(nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.q_proj = nn.Module()
+                self.q_proj.lora_A = nn.ModuleDict({"tenant_sql": nn.Linear(4, 2, bias=False)})
+
+        eng = object.__new__(LocalMultiLoRAEngine)
+        eng.cfg = SystemConfig()
+        eng.model = _DummyPeft()
+        eng._max_snapshots_per_tenant = 3
+        eng._lora_history = {t: OrderedDict() for t in eng.cfg.tenants}
+        eng._prox_snapshots = {}
+
+        with torch.no_grad():
+            eng.model.q_proj.lora_A["tenant_sql"].weight.fill_(1.0)
+            eng._record_version_snapshot("tenant_sql", 0)
+            eng.model.q_proj.lora_A["tenant_sql"].weight.fill_(2.0)
+            eng._record_version_snapshot("tenant_sql", 1)
+            eng.sync_prox_snapshot("tenant_sql")
+            eng.model.q_proj.lora_A["tenant_sql"].weight.fill_(3.0)
+            eng._record_version_snapshot("tenant_sql", 2)
+            eng._record_version_snapshot("tenant_sql", 3)
+
+        # v0 kept while older intermediate v1 evicted under max=3
+        self.assertIn(0, eng._lora_history["tenant_sql"])
+        self.assertIn(3, eng._lora_history["tenant_sql"])
+        self.assertLessEqual(len(eng._lora_history["tenant_sql"]), 3)
+        prox_w = next(iter(eng._prox_snapshots["tenant_sql"].values()))
+        self.assertTrue(torch.allclose(prox_w, torch.full((2, 4), 2.0)))
+
+    def test_orchestrator_resumes_from_resume_state_and_cleans_up(self) -> None:
+        from trusttune_rl.engine.orchestrator import run_arm_experiment
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "arm_resume"
+            out_dir.mkdir(parents=True)
+            cfg = SystemConfig(steps=4, output_dir=tmp)
+            es = EnvService(fault_rate=0.0, seed=cfg.seed)
+            sim = HeuristicSimClient(cfg, es)
+
+            # Create fake saved checkpoints for step=2 and resume_state.json
+            ckpt_dir = out_dir / "checkpoints"
+            for tid in cfg.tenants:
+                (ckpt_dir / f"{tid}_v2").mkdir(parents=True)
+            (out_dir / "resume_state.json").write_text(
+                '{"arm": "trusttune_power_combo", "last_step": 2, "best_score": 0.5, '
+                '"versions": {"tenant_tool": 2, "tenant_sql": 2, "tenant_patch": 2}, '
+                '"metrics_rows": [{"step": 1, "quarantined": 0, "pa_spikes": 0, "sdpo_taint_blocked": 0, '
+                '"gpu_active_ratio": 0.91, "tokens_per_sec": 100.0, "packed_padding_waste_pct": 0.0, '
+                '"naive_padding_waste_pct": 10.0, "adapter_switches": 2, '
+                '"staleness": {"mean_s_eff": 0.0, "max_s_eff": 0.0, "evicted_hard_cap": 0, "evicted_budget": 0}}, '
+                '{"step": 2, "quarantined": 0, "pa_spikes": 0, "sdpo_taint_blocked": 0, '
+                '"gpu_active_ratio": 0.91, "tokens_per_sec": 100.0, "packed_padding_waste_pct": 0.0, '
+                '"naive_padding_waste_pct": 10.0, "adapter_switches": 2, '
+                '"staleness": {"mean_s_eff": 0.0, "max_s_eff": 0.0, "evicted_hard_cap": 0, "evicted_budget": 0}}], '
+                '"quarantined_records": []}',
+                encoding="utf-8",
+            )
+            # Attach dummy save/load hooks to sim to verify resume loads v2 and runs only steps 3..4
+            loaded_versions = {}
+            sim.save_adapter_weights = lambda tid, p: Path(p).mkdir(parents=True, exist_ok=True) or str(p)  # type: ignore[attr-defined]
+            sim.load_adapter_weights = lambda tid, p, version=None: loaded_versions.__setitem__(tid, version)  # type: ignore[attr-defined]
+
+            run_arm_experiment("trusttune_power_combo", cfg=cfg, engine=sim, env_service=es, run_dir=out_dir)
+            self.assertEqual(loaded_versions, {"tenant_tool": 2, "tenant_sql": 2, "tenant_patch": 2})
+            self.assertFalse((out_dir / "resume_state.json").exists())
+            lines = (out_dir / "metrics.jsonl").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 4)
+
 
 if __name__ == "__main__":
     unittest.main()

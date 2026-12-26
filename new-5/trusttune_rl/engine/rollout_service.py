@@ -144,6 +144,11 @@ class RolloutService:
                             turn_idx=t_idx,
                             observation=obs_clean,
                             seed_offset=ep.ep_idx * 17 + ep.step_idx * 101,
+                            forced_version=(
+                                ep.policy_version
+                                if (arm.async_mode and not arm.use_pace_staleness and ep.step_idx < 1000)
+                                else None
+                            ),
                         )
                     )
 

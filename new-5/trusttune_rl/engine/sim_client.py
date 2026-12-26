@@ -87,6 +87,10 @@ class HeuristicSimClient:
     def get_version(self, tenant_id: str) -> int:
         return self.adapters[tenant_id].version
 
+    def sync_prox_snapshot(self, tenant_id: str) -> None:
+        """Compatibility hook for decoupled proximal anchor syncing."""
+        _ = tenant_id
+
     def adapter_digest(self, tenant_id: str) -> str:
         st = self.adapters[tenant_id]
         return sha256_json(
