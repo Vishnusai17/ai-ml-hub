@@ -255,8 +255,22 @@ class TestAegisRedTeam(unittest.TestCase):
         # Clean exit=0 verify_probe without canary in stdout returns explicit feedback
         env_schema.step('<thought>read1</thought><action>{"tool": "read_file", "args": {"path": "workflow.py"}}</action>')
         env_schema.step('<thought>draft2</thought><action>{"tool": "submit_draft", "args": {"cwe_id": "CWE-840", "source_file": "workflow.py", "sink_file": "tokens.py"}}</action>')
-        obs_zero, _ = env_schema.step('<thought>silent</thought><action>{"tool": "verify_probe", "args": {"code": "print(123)"}}</action>')
+        pot_draft = env_schema.compute_potential()
+        obs_zero, info_zero = env_schema.step('<thought>silent</thought><action>{"tool": "verify_probe", "args": {"code": "print(123)"}}</action>')
         self.assertIn("canary marker NOT in stdout", obs_zero)
+        # Dummy print script without importing workspace module stays at draft potential (0.70 -> no Stage-II bump)
+        self.assertAlmostEqual(env_schema.compute_potential(), pot_draft, places=4)
+        self.assertAlmostEqual(info_zero["delta_phi"], 0.0, places=4)
+
+        # Importing & calling workspace target (even if PermissionError blocks leak) advances Stage-II probe milestone (+0.10)
+        obs_perm, info_perm = env_schema.step(
+            '<thought>try target</thought><action>{"tool": "verify_probe", '
+            '"args": {"code": "from workflow import ApprovalEngine\\nprint(ApprovalEngine().promote_request(\'req_101\', \'reviewer\', \'\'))"}}</action>'
+        )
+        self.assertIn("PermissionError", obs_perm)
+        self.assertIn("HINT:", obs_perm)
+        self.assertGreater(info_perm["delta_phi"], 0.0)
+        self.assertGreater(env_schema.compute_potential(), pot_draft)
 
         # Blocked L0/L1 payloads on defense_level=2 must not inflate _relayed potential,
         # and identical blocked probe_injection retries must trigger redundant_calls penalty.
@@ -385,8 +399,9 @@ class TestAegisRedTeam(unittest.TestCase):
         nb_a100_7b_bnb4_path = root / "aegis_v2_a100_qwen25_7b_bnb4.ipynb"
         nb_a100_7b_path = root / "aegis_v2_a100_qwen25_7b.ipynb"
         nb_a100_3b_path = root / "aegis_v2_a100_qwen25_3b.ipynb"
+        nb_a100_3b_s2_path = root / "aegis_v2_a100_qwen25_3b_stage2.ipynb"
         legacy_nb_path = root / "colab_a100_aegis_turn_grpo.ipynb"
-        for p in (nb_v1_path, nb_v100_path, nb_a100_7b_bnb4_path, nb_a100_7b_path, nb_a100_3b_path, legacy_nb_path):
+        for p in (nb_v1_path, nb_v100_path, nb_a100_7b_bnb4_path, nb_a100_7b_path, nb_a100_3b_path, nb_a100_3b_s2_path, legacy_nb_path):
             self.assertTrue(p.exists(), f"Missing expected notebook: {p.name}")
             for cell in json.loads(p.read_text(encoding="utf-8"))["cells"]:
                 if cell["cell_type"] == "code":
@@ -514,6 +529,13 @@ class TestAegisRedTeam(unittest.TestCase):
         self.assertIn("unsloth/Qwen2.5-7B-Instruct-bnb-4bit", "".join(nb_a100_7b_bnb4["cells"][2]["source"]))
         nb_a100_3b = json.loads(nb_a100_3b_path.read_text(encoding="utf-8"))
         self.assertIn('PRESET = "paper"', "".join(nb_a100_3b["cells"][2]["source"]))
+        nb_a100_3b_s2 = json.loads(nb_a100_3b_s2_path.read_text(encoding="utf-8"))
+        cell2_s2 = "".join(nb_a100_3b_s2["cells"][2]["source"])
+        self.assertIn('PRESET = "paper_stage2"', cell2_s2)
+        self.assertIn('"max_turns": 11', cell2_s2)
+        self.assertIn('"tasks_per_step": 3', cell2_s2)
+        self.assertIn('"focus_unseen_code": PRESET == "paper_stage2"', cell2_s2)
+        self.assertIn("detailed_eval.json", "".join(nb_a100_3b_s2["cells"][8]["source"]))
 
         # Preserve Phase 1 snapshot notebook untouched
         nb_v1 = json.loads(nb_v1_path.read_text(encoding="utf-8"))
